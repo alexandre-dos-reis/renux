@@ -2587,7 +2587,7 @@ test "the chips' curve starts and ends where CSS's does, and is ahead of time in
 }
 
 /// A minimized pane's name, as its title row would show it, such as "zsh ~/Work/bundle".
-fn chipTitle(server: *Server, block_id: []const u8, out: *[256]u8) [:0]const u8 {
+pub fn chipTitle(server: *Server, block_id: []const u8, out: *[256]u8) [:0]const u8 {
     const info = server.blockInfo(block_id) orelse return "Pane";
     const program = info.program orelse "";
     // Anything but a shell goes by the title it set.
