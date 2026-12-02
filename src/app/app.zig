@@ -19,6 +19,8 @@ const termview = @import("../terminal/termview.zig");
 const programs = @import("../icons/programs.zig");
 const Server = server_mod.Server;
 const Workspace = @import("../ui/workspace.zig").Workspace;
+/// What a pane runs and where, as a minimized pane's chip says it; a pane's row in the sidebar.
+const chipTitle = @import("../ui/workspace.zig").chipTitle;
 const settings = @import("../settings/settings.zig");
 const themes = @import("../theme/themes.zig");
 const theme = @import("../theme/theme.zig");
@@ -81,6 +83,8 @@ const css =
     \\.board-column-title { font-weight: 700; }
     \\.board-count { color: @renux_secondary; font-size: 0.9em; }
     \\.agent-row { min-height: 44px; }
+    \\.pane-row .row-title { margin-left: 22px; font-size: 0.9em; color: @renux_secondary; }
+    \\.pane-row:selected .row-title { color: @window_fg_color; }
     \\.agent-status { font-size: 0.86em; color: @renux_secondary; }
     \\.agent-status.blocked { color: @warning_color; }
     \\.agent-status.failed { color: @error_color; }
@@ -298,7 +302,7 @@ const Row = struct { host: *Host, session_id: []u8, window_id: []u8, block_id: [
 
 /// One row the sidebar should have, worked out from the servers before any widget is touched.
 const RowPlan = struct {
-    kind: enum { host, session, window, agent },
+    kind: enum { host, session, window, pane, agent },
     /// Everything about the row that is built into its widgets. Rows whose keys match what is
     /// on screen are updated where they are, so menus stay open and hover and scroll are kept.
     key: u64,
@@ -338,6 +342,15 @@ fn hashParts(parts: []const []const u8) u64 {
 }
 
 /// The panes a window's tile draws: the focused one first, then all of them, as `rowTile` reads.
+/// How many terminal panes a window holds, floating ones included.
+fn paneCount(w: *const view.Window) usize {
+    var n: usize = 0;
+    for (w.layers) |l| for (l.blocks) |b| {
+        if (b.isTerminal()) n += 1;
+    };
+    return n;
+}
+
 fn tileFor(w: *const view.Window) u64 {
     var hasher = std.hash.Wyhash.init(0);
     hasher.update(w.focused_block_id orelse "");
@@ -2034,14 +2047,31 @@ pub const App = struct {
                 }) catch return;
                 if (above or collapsed) continue;
                 const v = s.sessionView(session.id) orelse continue;
-                for (v.windows) |*w| plan.append(gpa, .{
-                    .kind = .window,
-                    .host = h,
-                    .session = session,
-                    .view = v,
-                    .window = w,
-                    .key = hashParts(&.{ "window", h.page, session.id, w.id }),
-                }) catch return;
+                for (v.windows) |*w| {
+                    plan.append(gpa, .{
+                        .kind = .window,
+                        .host = h,
+                        .session = session,
+                        .view = v,
+                        .window = w,
+                        .key = hashParts(&.{ "window", h.page, session.id, w.id }),
+                    }) catch return;
+                    // Its panes, indented under it, once there are two: a lone pane is
+                    // already what the window's own row names.
+                    if (paneCount(w) < 2) continue;
+                    for (w.layers) |l| for (l.blocks) |blk| {
+                        if (!blk.isTerminal()) continue;
+                        plan.append(gpa, .{
+                            .kind = .pane,
+                            .host = h,
+                            .session = session,
+                            .view = v,
+                            .window = w,
+                            .block_id = blk.id,
+                            .key = hashParts(&.{ "pane", h.page, session.id, w.id, blk.id }),
+                        }) catch return;
+                    };
+                }
             }
         }
     }
@@ -2315,6 +2345,7 @@ pub const App = struct {
                 fillAgent(mark, want.host, want.block_id);
                 if (row.*) |*r| r.tile = mark.tile;
             },
+            .pane => setLabel(mark.label, chipTitle(want.host.server, want.block_id, &buf)),
             .window => {
                 setLabel(mark.label, rowTitle(want.host, &buf, want.window.?, want.view.?));
                 a.updateTile(mark, want.host.server, want.window.?);
@@ -2444,6 +2475,30 @@ pub const App = struct {
                 fillAgent(&mark, h, want.block_id);
                 a.rows.appendAssumeCapacity(.{ .host = h, .session_id = session_id, .window_id = window_id, .block_id = block_id, .label = title, .line = line, .tile = mark.tile });
                 a.row_marks.appendAssumeCapacity(mark);
+            },
+            .pane => {
+                const session = want.session.?;
+                const w = want.window.?;
+                const session_id = gpa.dupe(u8, session.id) catch return;
+                const window_id = gpa.dupe(u8, w.id) catch return gpa.free(session_id);
+                const block_id = gpa.dupe(u8, want.block_id) catch {
+                    gpa.free(session_id);
+                    return gpa.free(window_id);
+                };
+                const item = gtk.Label.new(chipTitle(h.server, want.block_id, &buf).ptr);
+                item.setXalign(0);
+                item.setEllipsize(.end);
+                item.as(gtk.Widget).addCssClass("row-title");
+                item.as(gtk.Widget).setHexpand(1);
+                const line = gtk.Box.new(.horizontal, 8);
+                line.append(item.as(gtk.Widget));
+                const row = gtk.ListBoxRow.new();
+                row.as(gtk.Widget).addCssClass("pane-row");
+                row.setChild(line.as(gtk.Widget));
+                a.sidebar.append(row.as(gtk.Widget));
+                // The block_id is what sends a click to this very pane, as an agent's row does.
+                a.rows.appendAssumeCapacity(.{ .host = h, .session_id = session_id, .window_id = window_id, .block_id = block_id, .label = item, .line = line });
+                a.row_marks.appendAssumeCapacity(.{ .key = want.key, .label = item, .line = line });
             },
             .window => {
                 const session = want.session.?;
@@ -2691,7 +2746,10 @@ pub const App = struct {
             const v = row.host.server.sessionView(row.session_id) orelse continue;
             const w = v.window(row.window_id) orelse continue;
             var buf: [256]u8 = undefined;
-            if (row.label) |l| l.setText(rowTitle(row.host, &buf, w, v).ptr);
+            if (row.label) |l| l.setText(if (row.block_id.len > 0)
+                chipTitle(row.host.server, row.block_id, &buf).ptr
+            else
+                rowTitle(row.host, &buf, w, v).ptr);
             if (row.tile) |t| t.queueDraw();
         };
     }
@@ -2936,7 +2994,7 @@ pub const App = struct {
                     groups.append(gpa, .{ .first = i, .count = 1 }) catch return false;
                     a.drag_ids.append(gpa, gpa.dupe(u8, want.session.?.id) catch return false) catch return false;
                 },
-                .window, .agent => if (groups.items.len > 0) {
+                .window, .pane, .agent => if (groups.items.len > 0) {
                     groups.items[groups.items.len - 1].count += 1;
                 },
             }
