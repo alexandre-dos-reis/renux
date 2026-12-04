@@ -550,7 +550,7 @@ fn interfacePage(ctx: *Ctx) *gtk.Widget {
         }
     };
     boolCards(ctx, panes, "Pane style", &settings.current.tight, "Comfortable", .panes_roomy, "Compact", .panes_compact, Tight.apply);
-    switchRow(ctx, panes, "Show pane headers", "The title row with the program, folder and pane buttons", &settings.current.show_headers, App.headersChanged);
+    switchRow(ctx, panes, "Show pane headers", "The title row with the program, folder and pane buttons; floating panes always have it", &settings.current.show_headers, App.headersChanged);
     switchRow(ctx, panes, "Use color for program icons", "Brand colors for known programs, like Rex's tab icons", &settings.current.brand_icons, App.redrawAll);
     switchRow(ctx, panes, "Match program backgrounds", "A pane's frame takes the background color of the program in it", &settings.current.match_program_bg, App.applyLook);
     switchRow(ctx, panes, "Autobalance splits", "Panes share space evenly after one opens or closes", &settings.current.autobalance, null);

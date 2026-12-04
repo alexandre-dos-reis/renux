@@ -1079,6 +1079,7 @@ pub const Workspace = struct {
                 p.term.floating = floating;
                 p.term.widget().queueDraw();
                 p.grip.setVisible(@intFromBool(floating));
+                p.title_row.setVisible(@intFromBool(show_headers or floating));
             }
             return;
         };
@@ -1093,7 +1094,8 @@ pub const Workspace = struct {
         // The title row: the program's tile and title, then this pane's buttons.
         const row = gtk.Box.new(.horizontal, 2);
         row.as(gtk.Widget).addCssClass("pane-title");
-        row.as(gtk.Widget).setVisible(@intFromBool(show_headers));
+        // A floating pane keeps its title row even with headers off: it names the pane and moves it.
+        row.as(gtk.Widget).setVisible(@intFromBool(show_headers or floating));
         const tile = blockicon.create(ws.server, block_id, 16);
         row.append(tile);
         const label = gtk.Label.new(null);
@@ -1493,7 +1495,7 @@ pub const Workspace = struct {
     }
 
     pub fn headersChanged(ws: *Workspace) void {
-        for (ws.panes.items) |p| p.title_row.setVisible(@intFromBool(show_headers));
+        for (ws.panes.items) |p| p.title_row.setVisible(@intFromBool(show_headers or p.floating));
     }
 
     pub fn redraw(ws: *Workspace) void {
