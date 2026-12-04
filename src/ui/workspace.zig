@@ -223,6 +223,8 @@ pub const Workspace = struct {
     panes: std.ArrayList(Pane) = .empty,
     dividers: std.ArrayList(Divider) = .empty,
     minimized: std.ArrayList(Minimized) = .empty,
+    /// Whether the window shows a floating pane, which keeps the chips' row free for it.
+    floating_open: bool = false,
     /// Where chips were put by hand, by layer.
     docks: std.StringHashMapUnmanaged(Dock) = .empty,
     chip_drag: ?ChipDrag = null,
@@ -380,7 +382,9 @@ pub const Workspace = struct {
             if (layer.layout) |node| ws.placeNode(session_id, node, layer.id, null);
         }
         // Floating layers sit over the tiles, at their bounds; minimized ones wait in the tray.
+        ws.floating_open = false;
         if (w.zoomed_block_id == null) for (w.layers) |layer| {
+            if (layer.floating and !layer.minimized) ws.floating_open = true;
             if (!layer.floating or layer.minimized) continue;
             if (layer.layout) |node| ws.placeNode(session_id, node, layer.id, layer.bounds);
         };
@@ -1590,6 +1594,10 @@ pub const Workspace = struct {
             };
             room[i] = @max(room[i], chip_pad + @as(f64, @floatFromInt(nat)) + chip_gap);
         }
+        // An open floating pane's chip comes back on the bottom edge when it is minimized, so
+        // the row stays, and the panes don't change size each time it goes and comes back.
+        // shortcut: 32 is chipRect's guess at a chip's height, measure a chip if they grow.
+        if (ws.floating_open and room[3] == 0) room[3] = chip_pad + 32 + chip_gap;
         return room;
     }
 
