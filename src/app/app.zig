@@ -314,16 +314,18 @@ fn hashParts(parts: []const []const u8) u64 {
     return hasher.final();
 }
 
-/// The panes a window's tile draws: the focused one first, then all of them, as `rowTile` reads.
-/// How many terminal panes a window holds, floating ones included.
-fn paneCount(w: *const view.Window) usize {
-    var n: usize = 0;
+/// A floating pane's name in the sidebar: the label it was given (a helper's "tests"),
+/// else what it runs, as its minimized chip says.
+fn paneTitle(server: *Server, w: *const view.Window, block_id: []const u8, out: *[256]u8) [:0]const u8 {
     for (w.layers) |l| for (l.blocks) |b| {
-        if (b.isTerminal()) n += 1;
+        // shortcut: "shell" is Rex's default label so it counts as none; a pane really named "shell" shows its program.
+        if (std.mem.eql(u8, b.id, block_id) and b.label.len > 0 and !std.mem.eql(u8, b.label, "shell"))
+            return std.fmt.bufPrintSentinel(out, "{s}", .{b.label}, 0) catch "Pane";
     };
-    return n;
+    return chipTitle(server, block_id, out);
 }
 
+/// The panes a window's tile draws: the focused one first, then all of them, as `rowTile` reads.
 fn tileFor(w: *const view.Window) u64 {
     var hasher = std.hash.Wyhash.init(0);
     hasher.update(w.focused_block_id orelse "");
@@ -1975,11 +1977,10 @@ pub const App = struct {
                         .window = w,
                         .key = hashParts(&.{ "window", h.page, session.id, w.id }),
                     }) catch return;
-                    // Its panes, indented under it, once there are two: a lone pane is
-                    // already what the window's own row names.
-                    if (paneCount(w) < 2) continue;
+                    // Its floating panes, indented under it: the helpers and popups it
+                    // started. Its tiled panes are what the window's own row and tile show.
                     for (w.layers) |l| for (l.blocks) |blk| {
-                        if (!blk.isTerminal()) continue;
+                        if (!l.floating or !blk.isTerminal()) continue;
                         plan.append(gpa, .{
                             .kind = .pane,
                             .host = h,
@@ -2133,7 +2134,7 @@ pub const App = struct {
                 fillAgent(mark, want.host, want.block_id);
                 if (row.*) |*r| r.tile = mark.tile;
             },
-            .pane => setLabel(mark.label, chipTitle(want.host.server, want.block_id, &buf)),
+            .pane => setLabel(mark.label, paneTitle(want.host.server, want.window.?, want.block_id, &buf)),
             .window => {
                 setLabel(mark.label, rowTitle(want.host, &buf, want.window.?, want.view.?));
                 a.updateTile(mark, want.host.server, want.window.?);
@@ -2260,7 +2261,7 @@ pub const App = struct {
                     gpa.free(session_id);
                     return gpa.free(window_id);
                 };
-                const item = gtk.Label.new(chipTitle(h.server, want.block_id, &buf).ptr);
+                const item = gtk.Label.new(paneTitle(h.server, w, want.block_id, &buf).ptr);
                 item.setXalign(0);
                 item.setEllipsize(.end);
                 item.as(gtk.Widget).addCssClass("row-title");
@@ -2510,7 +2511,7 @@ pub const App = struct {
             const w = v.window(row.window_id) orelse continue;
             var buf: [256]u8 = undefined;
             if (row.label) |l| l.setText(if (row.block_id.len > 0)
-                chipTitle(row.host.server, row.block_id, &buf).ptr
+                paneTitle(row.host.server, w, row.block_id, &buf).ptr
             else
                 rowTitle(row.host, &buf, w, v).ptr);
             if (row.tile) |t| t.queueDraw();
