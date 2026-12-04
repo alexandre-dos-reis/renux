@@ -208,7 +208,8 @@ const css =
     \\window.tight:not(.tabs-above) .window-corner { min-height: 38px; }
     \\window.tight:not(.tabs-above) .sidebar-header { min-height: 38px; }
     \\window.tight .pane-card { border-radius: 0; border: none; box-shadow: none; }
-    \\window.tight .workspace { background-color: @renux_stroke_subtle; }
+    \\window.tight .workspace { background-color: @window_bg_color; }
+    \\window.tight .pane-room { background-color: @renux_stroke_subtle; }
     \\window.tight .pane-card.focused .pane-title .title { color: @accent_color; }
     \\window.tight .pane-card.floating { border: 1px solid @renux_stroke; border-radius: 8px; box-shadow: 0 8px 28px alpha(black, 0.45); }
     \\.pane-card.joined, .pane-card.joined.floating, .pane-card.joined.focused, .pane-card.joined.floating.focused { border: none; box-shadow: none; }

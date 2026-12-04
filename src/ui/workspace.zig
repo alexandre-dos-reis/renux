@@ -216,6 +216,9 @@ pub const Workspace = struct {
     empty: *gtk.Widget,
     empty_note: *gtk.Label,
     empty_button: *gtk.Button,
+    /// Behind the panes alone, so the chips' room shows the workspace's own background: in a
+    /// tight window the panes' gaps are drawn in a stroke color, the chips' row in the terminal's.
+    pane_room: *gtk.Widget,
     server: *Server,
     session_id: ?[]u8 = null,
     window_id: ?[]u8 = null,
@@ -296,6 +299,12 @@ pub const Workspace = struct {
         _ = target.as(gobject.Object).refSink();
         _ = line.as(gobject.Object).refSink();
 
+        // First child, so it is drawn under everything else.
+        const pane_room = gtk.Box.new(.horizontal, 0).as(gtk.Widget);
+        pane_room.addCssClass("pane-room");
+        pane_room.setCanTarget(0);
+        pane_room.setParent(root);
+
         // What a session without windows shows: a way to open one.
         const empty = gtk.Box.new(.vertical, 12);
         const ew = empty.as(gtk.Widget);
@@ -313,7 +322,7 @@ pub const Workspace = struct {
         ew.setVisible(0);
         ew.setParent(root);
 
-        ws.* = .{ .root = root, .ghost = ghost.as(gtk.Widget), .target = target.as(gtk.Widget), .line = line.as(gtk.Widget), .swap_arrows = arrows.as(gtk.Widget), .empty = ew, .empty_note = note, .empty_button = open_one, .server = server };
+        ws.* = .{ .root = root, .ghost = ghost.as(gtk.Widget), .target = target.as(gtk.Widget), .line = line.as(gtk.Widget), .swap_arrows = arrows.as(gtk.Widget), .empty = ew, .empty_note = note, .empty_button = open_one, .pane_room = pane_room, .server = server };
         gobject.Object.setData(root.as(gobject.Object), "renux-workspace", ws);
 
         const drag = gtk.GestureDrag.new();
@@ -546,6 +555,7 @@ pub const Workspace = struct {
         // The layout and the gestures on `root` find the workspace through this.
         gobject.Object.setData(ws.root.as(gobject.Object), "renux-workspace", null);
         ws.empty.unparent();
+        ws.pane_room.unparent();
         inline for (.{ ws.ghost, ws.target, ws.line }) |w| {
             if (w.getParent() != null) w.unparent();
             w.as(gobject.Object).unref();
@@ -2403,6 +2413,8 @@ fn allocate(widget: *gtk.Widget, width: c_int, height: c_int, _: c_int) callconv
     if (ws.line.getParent() != null) allocateAt(ws.line, ws.lineRect() orelse .{ 0, 0, 1, 1 });
     if (ws.ghost.getVisible() != 0) allocateAt(ws.ghost, .{ ws.pointer[0] - 75, ws.pointer[1] - 46, 150, 92 });
     if (moving or ws.leaving.items.len > 0) ws.startTick();
+    const o = ws.chipRoom();
+    allocateAt(ws.pane_room, .{ o[0], o[1], @max(1, size[0] - o[0] - o[2]), @max(1, size[1] - o[1] - o[3]) });
     var all: gtk.Allocation = .{ .f_x = 0, .f_y = 0, .f_width = width, .f_height = height };
     if (ws.empty.getVisible() != 0) ws.empty.sizeAllocate(&all, -1);
     // Minimized panes' chips keep to the edges, each where it was put.
