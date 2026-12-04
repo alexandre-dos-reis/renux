@@ -356,13 +356,14 @@ pub const Workspace = struct {
         } else if (w.tiled()) |layer| {
             if (layer.layout) |node| ws.placeNode(session_id, node, layer.id, null);
         }
-        // Floating layers sit over the tiles, at their bounds; minimized ones wait in the tray.
+        // Floating layers sit over the tiles, at their bounds, a zoomed tile included; minimized
+        // ones wait in the tray.
         ws.floating_open = false;
-        if (w.zoomed_block_id == null) for (w.layers) |layer| {
+        for (w.layers) |layer| {
             if (layer.floating and !layer.minimized) ws.floating_open = true;
-            if (!layer.floating or layer.minimized) continue;
+            if (!layer.floating or layer.minimized or holdsZoomed(w, layer)) continue;
             if (layer.layout) |node| ws.placeNode(session_id, node, layer.id, layer.bounds);
-        };
+        }
         ws.syncTray(w);
 
         var i: usize = 0;
@@ -434,10 +435,10 @@ pub const Workspace = struct {
     fn restack(ws: *Workspace, w: *const view.Window) void {
         var want: std.ArrayList(*gtk.Widget) = .empty;
         defer want.deinit(gpa);
-        if (w.zoomed_block_id == null) for (w.layers) |layer| {
-            if (!layer.floating or layer.minimized) continue;
+        for (w.layers) |layer| {
+            if (!layer.floating or layer.minimized or holdsZoomed(w, layer)) continue;
             for (ws.panes.items) |p| if (p.floating and std.mem.eql(u8, p.layer_id, layer.id)) want.append(gpa, p.frame) catch {};
-        };
+        }
         want.appendSlice(gpa, &.{ ws.line, ws.target, ws.ghost }) catch {};
         // A chip being carried is over the other chips.
         const carried: ?*gtk.Widget = if (ws.chip_drag) |d| (if (d.carried) d.button else null) else null;
@@ -569,11 +570,11 @@ pub const Workspace = struct {
     fn syncTray(ws: *Workspace, w: *const view.Window) void {
         var same = true;
         var n: usize = 0;
-        if (w.zoomed_block_id == null) for (w.layers) |layer| {
+        for (w.layers) |layer| {
             if (!layer.floating or !layer.minimized or layer.blocks.len == 0) continue;
             if (n >= ws.minimized.items.len or !std.mem.eql(u8, ws.minimized.items[n].layer_id, layer.id) or !std.mem.eql(u8, ws.minimized.items[n].block_id, layer.blocks[0].id)) same = false;
             n += 1;
-        };
+        }
         if (same and n == ws.minimized.items.len) {
             for (ws.minimized.items) |m| ws.refreshChip(m);
             return;
@@ -588,9 +589,9 @@ pub const Workspace = struct {
             kept += 1;
         };
         ws.clearTray();
-        if (w.zoomed_block_id == null) for (w.layers) |layer| {
+        for (w.layers) |layer| {
             if (layer.floating and layer.minimized and layer.blocks.len > 0) ws.addToTray(layer.id, layer.blocks[0].id);
-        };
+        }
         for (ws.minimized.items) |*m| {
             const layer = std.hash.Wyhash.hash(0, m.layer_id);
             for (was[0..kept]) |old| if (old.layer == layer) {
@@ -2683,4 +2684,11 @@ fn replace2(slot: *[]u8, value: []const u8) void {
     const copy = gpa.dupe(u8, value) catch return;
     gpa.free(slot.*);
     slot.* = copy;
+}
+
+/// Whether a floating layer holds the window's zoomed pane, which is placed on its own.
+fn holdsZoomed(w: *const view.Window, layer: view.Layer) bool {
+    const z = w.zoomed_block_id orelse return false;
+    for (layer.blocks) |b| if (std.mem.eql(u8, b.id, z)) return true;
+    return false;
 }
