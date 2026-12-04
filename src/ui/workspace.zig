@@ -626,14 +626,14 @@ pub const Workspace = struct {
     /// after the last on the bottom edge.
     fn chipRect(ws: *Workspace, layer_id: []const u8) [4]f64 {
         for (ws.minimized.items) |*m| if (std.mem.eql(u8, m.layer_id, layer_id)) {
-            if (!m.placed) ws.placeChips(ws.width(), ws.height());
+            if (!m.placed) ws.placeChips(ws.whole()[0], ws.whole()[1]);
             return .{ m.to[0], m.to[1], m.size[0], m.size[1] };
         };
         var x = chip_pad;
         for (ws.minimized.items) |m| if (m.edge == .bottom and m.placed) {
             x = @max(x, m.to[0] + m.size[0] + chip_gap);
         };
-        return .{ x, ws.height() - 42, 120, 32 };
+        return .{ x, ws.whole()[1] - 42, 120, 32 };
     }
 
     // Chips keep to the workspace's edges. One nobody has moved is on the bottom edge, in the
@@ -804,8 +804,8 @@ pub const Workspace = struct {
         const d = &(ws.chip_drag orelse return);
         const i = ws.chipIndex(d.button) orelse return;
         const m = &ws.minimized.items[i];
-        const w = ws.width();
-        const h = ws.height();
+        const w = ws.whole()[0];
+        const h = ws.whole()[1];
         m.cur = .{ std.math.clamp(x - d.grab[0], 0, @max(0, w - m.size[0])), std.math.clamp(y - d.grab[1], 0, @max(0, h - m.size[1])) };
         m.began = 0;
         // It will keep to the edge its middle is nearest. The edge it is headed for holds on
@@ -829,7 +829,7 @@ pub const Workspace = struct {
             ws.chip_drag = null;
             return;
         }
-        ws.placeChips(ws.width(), ws.height());
+        ws.placeChips(ws.whole()[0], ws.whole()[1]);
         const d = ws.chip_drag.?;
         ws.chip_drag = null;
         d.button.removeCssClass("carried");
@@ -1557,12 +1557,40 @@ pub const Workspace = struct {
     // Geometry. Fractions of the window become pixels with one gap between neighbours and none at
     // the edges.
 
+    /// The panes' area: the workspace less the room the chips keep along its edges.
     fn width(ws: *Workspace) f64 {
-        return @floatFromInt(ws.root.getWidth());
+        const o = ws.chipRoom();
+        return @max(1, ws.whole()[0] - o[0] - o[2]);
     }
 
     fn height(ws: *Workspace) f64 {
-        return @floatFromInt(ws.root.getHeight());
+        const o = ws.chipRoom();
+        return @max(1, ws.whole()[1] - o[1] - o[3]);
+    }
+
+    /// The whole workspace, chips' room included: where the chips themselves go.
+    fn whole(ws: *Workspace) [2]f64 {
+        return .{ @floatFromInt(ws.root.getWidth()), @floatFromInt(ws.root.getHeight()) };
+    }
+
+    /// The room along each edge (left, top, right, bottom) that minimized panes' chips keep
+    /// clear of the panes, so a chip never covers a terminal's last line.
+    fn chipRoom(ws: *Workspace) [4]f64 {
+        var room = [4]f64{ 0, 0, 0, 0 };
+        var min: c_int = 0;
+        var nat: c_int = 0;
+        for (ws.minimized.items) |m| {
+            const side = m.edge == .left or m.edge == .right;
+            m.button.measure(if (side) .horizontal else .vertical, -1, &min, &nat, null, null);
+            const i: usize = switch (m.edge) {
+                .left => 0,
+                .top => 1,
+                .right => 2,
+                .bottom => 3,
+            };
+            room[i] = @max(room[i], chip_pad + @as(f64, @floatFromInt(nat)) + chip_gap);
+        }
+        return room;
     }
 
     fn pixels(ws: *Workspace, r: view.Rect) [4]f64 {
@@ -1572,9 +1600,10 @@ pub const Workspace = struct {
     fn pixelsGap(ws: *Workspace, r: view.Rect, g: f64) [4]f64 {
         const w = ws.width();
         const h = ws.height();
+        const o = ws.chipRoom();
         const x0 = r.x * (w + g);
         const y0 = r.y * (h + g);
-        return .{ x0, y0, (r.x + r.w) * (w + g) - g - x0, (r.y + r.h) * (h + g) - g - y0 };
+        return .{ o[0] + x0, o[1] + y0, (r.x + r.w) * (w + g) - g - x0, (r.y + r.h) * (h + g) - g - y0 };
     }
 
     /// Where a pane's card goes: joined panes keep one line between them.
@@ -1672,14 +1701,15 @@ pub const Workspace = struct {
     fn dividerAt(ws: *Workspace, x: f64, y: f64) ?usize {
         const w = ws.width();
         const h = ws.height();
+        const o = ws.chipRoom();
         const reach = @max(gap / 2 + 3, 5);
         for (ws.dividers.items, 0..) |d, i| {
             const r = ws.pixels(d.rect);
             if (d.horizontal) {
-                const at = (d.rect.x + d.rect.w * d.ratio) * (w + gap) - gap / 2;
+                const at = o[0] + (d.rect.x + d.rect.w * d.ratio) * (w + gap) - gap / 2;
                 if (@abs(x - at) <= reach and y >= r[1] and y <= r[1] + r[3]) return i;
             } else {
-                const at = (d.rect.y + d.rect.h * d.ratio) * (h + gap) - gap / 2;
+                const at = o[1] + (d.rect.y + d.rect.h * d.ratio) * (h + gap) - gap / 2;
                 if (@abs(y - at) <= reach and x >= r[0] and x <= r[0] + r[2]) return i;
             }
         }
@@ -1718,11 +1748,12 @@ pub const Workspace = struct {
         const ratio = if (ws.resizing == i) ws.local_ratio else d.ratio;
         const r = ws.pixels(d.rect);
         const inset: f64 = 10;
+        const o = ws.chipRoom();
         if (d.horizontal) {
-            const x = (d.rect.x + d.rect.w * ratio) * (ws.width() + gap) - gap / 2;
+            const x = o[0] + (d.rect.x + d.rect.w * ratio) * (ws.width() + gap) - gap / 2;
             return .{ x - 1.5, r[1] + inset, 3, @max(1, r[3] - 2 * inset) };
         }
-        const y = (d.rect.y + d.rect.h * ratio) * (ws.height() + gap) - gap / 2;
+        const y = o[1] + (d.rect.y + d.rect.h * ratio) * (ws.height() + gap) - gap / 2;
         return .{ r[0] + inset, y - 1.5, @max(1, r[2] - 2 * inset), 3 };
     }
 
@@ -1784,11 +1815,12 @@ pub const Workspace = struct {
         const d = &ws.dividers.items[i];
         const w = ws.width();
         const h = ws.height();
+        const o = ws.chipRoom();
         // The ratio under the pointer, within the split's own rectangle.
         const ratio = if (d.horizontal)
-            ((ws.move_origin[0] + dx + gap / 2) / (w + gap) - d.rect.x) / d.rect.w
+            ((ws.move_origin[0] - o[0] + dx + gap / 2) / (w + gap) - d.rect.x) / d.rect.w
         else
-            ((ws.move_origin[1] + dy + gap / 2) / (h + gap) - d.rect.y) / d.rect.h;
+            ((ws.move_origin[1] - o[1] + dy + gap / 2) / (h + gap) - d.rect.y) / d.rect.h;
         ws.local_ratio = std.math.clamp(ratio, 0.05, 0.95);
         ws.followDivider();
         // Each change makes programs redraw, so send at most every 60 ms while dragging.
@@ -2209,9 +2241,9 @@ pub const Workspace = struct {
         const h = ws.height();
         ws.resizing = 0;
         ws.move_origin = if (d.horizontal)
-            .{ (d.rect.x + d.rect.w * d.ratio) * (w + gap) - gap / 2, 10 }
+            .{ ws.chipRoom()[0] + (d.rect.x + d.rect.w * d.ratio) * (w + gap) - gap / 2, 10 }
         else
-            .{ 10, (d.rect.y + d.rect.h * d.ratio) * (h + gap) - gap / 2 };
+            .{ 10, ws.chipRoom()[1] + (d.rect.y + d.rect.h * d.ratio) * (h + gap) - gap / 2 };
         ws.sendDivider(if (d.horizontal) dx else 0, if (d.horizontal) 0 else dx, true);
         ws.resizing = null;
     }
