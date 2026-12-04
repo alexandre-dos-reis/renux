@@ -2632,9 +2632,11 @@ test "the chips' curve starts and ends where CSS's does, and is ahead of time in
     try std.testing.expectApproxEqAbs(@as(f64, 0.5), bezier(0, 0, 1, 1, 0.5), 0.001);
 }
 
-/// A minimized pane's name, as its title row would show it, such as "zsh ~/Work/bundle".
+/// A minimized pane's name: the label it was given (a helper's "tests"), else what it runs,
+/// as its title row would show it, such as "zsh ~/Work/bundle".
 pub fn chipTitle(server: *Server, block_id: []const u8, out: *[256]u8) [:0]const u8 {
     const info = server.blockInfo(block_id) orelse return "Pane";
+    if (info.label) |l| return std.fmt.bufPrintSentinel(out, "{s}", .{l}, 0) catch "Pane";
     const program = info.program orelse "";
     // Anything but a shell goes by the title it set.
     if (!TermView.isShell(programs.programName(program))) if (info.title) |t| if (t.len > 0) return std.fmt.bufPrintSentinel(out, "{s}", .{t}, 0) catch "Pane";
