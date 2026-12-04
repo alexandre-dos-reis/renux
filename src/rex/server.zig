@@ -70,6 +70,8 @@ pub const BlockInfo = struct {
     program: ?[]u8 = null,
     folder: ?[]u8 = null,
     title: ?[]u8 = null,
+    /// The label the block was given (a helper's "tests"); null for none or Rex's default "shell".
+    label: ?[]u8 = null,
     /// Percent done, -1 for work without a known end, or null.
     progress: ?i32 = null,
     /// Finished, failed, needs you, or rang the bell, and not looked at since.
@@ -80,7 +82,7 @@ pub const BlockInfo = struct {
     details: enum { unread, reading, read } = .unread,
 
     fn deinit(b: *BlockInfo) void {
-        inline for (.{ "status_app", "status_kind", "message", "task", "program", "folder", "title" }) |f| {
+        inline for (.{ "status_app", "status_kind", "message", "task", "program", "folder", "title", "label" }) |f| {
             if (@field(b, f)) |v| gpa.free(v);
             @field(b, f) = null;
         }
@@ -1010,7 +1012,11 @@ pub const Server = struct {
             session.label = copy;
             s.notify(.sessions, null);
         };
-        for (v.windows) |w| for (w.layers) |l| for (l.blocks) |blk| if (blk.isTerminal()) s.readDetails(v.session_id, blk.id);
+        for (v.windows) |w| for (w.layers) |l| for (l.blocks) |blk| {
+            // shortcut: "shell" is Rex's default label so it counts as none; a pane really named "shell" shows its program.
+            if (s.infoFor(blk.id)) |info| setStr(&info.label, if (blk.label.len > 0 and !eql(blk.label, "shell")) blk.label else null);
+            if (blk.isTerminal()) s.readDetails(v.session_id, blk.id);
+        };
         s.notify(.view, v.session_id);
         if (emptied) s.destroySession(v.session_id);
     }

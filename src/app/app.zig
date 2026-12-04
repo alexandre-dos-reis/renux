@@ -67,7 +67,8 @@ const css =
     \\.board-column-title { font-weight: 700; }
     \\.board-count { color: @renux_secondary; font-size: 0.9em; }
     \\.agent-row { min-height: 44px; }
-    \\.pane-row .row-title { margin-left: 22px; font-size: 0.9em; color: @renux_secondary; }
+    \\.pane-row > box { margin-left: 22px; }
+    \\.pane-row .row-title { font-size: 0.9em; color: @renux_secondary; }
     \\.pane-row:selected .row-title { color: @window_fg_color; }
     \\.agent-status { font-size: 0.86em; color: @renux_secondary; }
     \\.agent-status.blocked { color: @warning_color; }
@@ -312,17 +313,6 @@ fn hashParts(parts: []const []const u8) u64 {
         hasher.update(part);
     }
     return hasher.final();
-}
-
-/// A floating pane's name in the sidebar: the label it was given (a helper's "tests"),
-/// else what it runs, as its minimized chip says.
-fn paneTitle(server: *Server, w: *const view.Window, block_id: []const u8, out: *[256]u8) [:0]const u8 {
-    for (w.layers) |l| for (l.blocks) |b| {
-        // shortcut: "shell" is Rex's default label so it counts as none; a pane really named "shell" shows its program.
-        if (std.mem.eql(u8, b.id, block_id) and b.label.len > 0 and !std.mem.eql(u8, b.label, "shell"))
-            return std.fmt.bufPrintSentinel(out, "{s}", .{b.label}, 0) catch "Pane";
-    };
-    return chipTitle(server, block_id, out);
 }
 
 /// The panes a window's tile draws: the focused one first, then all of them, as `rowTile` reads.
@@ -2057,7 +2047,12 @@ pub const App = struct {
         }
         var tbuf: [32]u8 = undefined;
         setLabel(mark.when, if (status == .other) "" else @import("../ui/board.zig").ago(&tbuf, if (info) |i| i.since else 0));
-        // The tile carries the program and its status dot; it is made again when either changes.
+        fillTile(mark, h, block_id, prog, status, 20);
+    }
+
+    /// The tile carries the program and its status dot; it is made again when either changes.
+    fn fillTile(mark: *RowMark, h: *Host, block_id: []const u8, prog: ?[]const u8, status: server_mod.StatusKind, size: c_int) void {
+        const info = h.server.blockInfo(block_id);
         var hasher = std.hash.Wyhash.init(1);
         hasher.update(prog orelse "");
         hasher.update(std.mem.asBytes(&status));
@@ -2066,11 +2061,20 @@ pub const App = struct {
         if (key != mark.tile_for) if (mark.line) |line| {
             mark.tile_for = key;
             if (mark.tile) |old| line.remove(old);
-            const tile = @import("../icons/blockicon.zig").create(h.server, block_id, 20);
+            const tile = @import("../icons/blockicon.zig").create(h.server, block_id, size);
             tile.setValign(.center);
             line.prepend(tile);
             mark.tile = tile;
         };
+    }
+
+    /// A floating pane's row: its name, and its program's tile as a chip shows it.
+    fn fillPane(mark: *RowMark, h: *Host, block_id: []const u8) void {
+        var buf: [256]u8 = undefined;
+        setLabel(mark.label, chipTitle(h.server, block_id, &buf));
+        const info = h.server.blockInfo(block_id);
+        const status = if (info) |i| (if (i.has_status) i.status else .other) else .other;
+        fillTile(mark, h, block_id, if (info) |i| i.program else null, status, 16);
     }
 
     /// Makes the sidebar show what the servers have now. While the same rows are wanted in the
@@ -2134,7 +2138,7 @@ pub const App = struct {
                 fillAgent(mark, want.host, want.block_id);
                 if (row.*) |*r| r.tile = mark.tile;
             },
-            .pane => setLabel(mark.label, paneTitle(want.host.server, want.window.?, want.block_id, &buf)),
+            .pane => fillPane(mark, want.host, want.block_id),
             .window => {
                 setLabel(mark.label, rowTitle(want.host, &buf, want.window.?, want.view.?));
                 a.updateTile(mark, want.host.server, want.window.?);
@@ -2261,7 +2265,7 @@ pub const App = struct {
                     gpa.free(session_id);
                     return gpa.free(window_id);
                 };
-                const item = gtk.Label.new(paneTitle(h.server, w, want.block_id, &buf).ptr);
+                const item = gtk.Label.new(chipTitle(h.server, want.block_id, &buf).ptr);
                 item.setXalign(0);
                 item.setEllipsize(.end);
                 item.as(gtk.Widget).addCssClass("row-title");
@@ -2274,7 +2278,9 @@ pub const App = struct {
                 a.sidebar.append(row.as(gtk.Widget));
                 // The block_id is what sends a click to this very pane, as an agent's row does.
                 a.rows.appendAssumeCapacity(.{ .host = h, .session_id = session_id, .window_id = window_id, .block_id = block_id, .label = item, .line = line });
-                a.row_marks.appendAssumeCapacity(.{ .key = want.key, .label = item, .line = line });
+                var mark: RowMark = .{ .key = want.key, .label = item, .line = line };
+                fillPane(&mark, h, want.block_id);
+                a.row_marks.appendAssumeCapacity(mark);
             },
             .window => {
                 const session = want.session.?;
@@ -2511,7 +2517,7 @@ pub const App = struct {
             const w = v.window(row.window_id) orelse continue;
             var buf: [256]u8 = undefined;
             if (row.label) |l| l.setText(if (row.block_id.len > 0)
-                paneTitle(row.host.server, w, row.block_id, &buf).ptr
+                chipTitle(row.host.server, row.block_id, &buf).ptr
             else
                 rowTitle(row.host, &buf, w, v).ptr);
             if (row.tile) |t| t.queueDraw();
