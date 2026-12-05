@@ -1,5 +1,6 @@
-//! Renux's settings, kept in ~/.config/renux/settings.ini. Everything here only changes this
-//! app; nothing is sent to a Rex server.
+//! Renux's settings, kept in ~/.config/renux/settings.ini, and the recent folders, which are
+//! state rather than settings, in ~/.local/state/renux/state.ini. Everything here only changes
+//! this app; nothing is sent to a Rex server.
 const std = @import("std");
 const glib = @import("glib");
 
@@ -258,12 +259,12 @@ pub fn addRecentPath(path: []const u8) void {
         if (i == 0) return;
         const keep = list.orderedRemove(i);
         list.insert(gpa, 0, keep) catch gpa.free(keep);
-        return save();
+        return saveRecentPaths();
     };
     const copy = gpa.dupe(u8, path) catch return;
     list.insert(gpa, 0, copy) catch return gpa.free(copy);
     while (list.items.len > 30) gpa.free(list.pop().?);
-    save();
+    saveRecentPaths();
 }
 
 pub var current: Settings = undefined;
@@ -287,6 +288,14 @@ fn dir() ?[:0]u8 {
 
 fn file() ?[:0]u8 {
     return std.fmt.allocPrintSentinel(gpa, "{s}/renux/settings.ini", .{configDir()}, 0) catch null;
+}
+
+fn stateRoot() []const u8 {
+    return test_dir orelse std.mem.span(glib.getUserStateDir());
+}
+
+fn stateFile() ?[:0]u8 {
+    return std.fmt.allocPrintSentinel(gpa, "{s}/renux/state.ini", .{stateRoot()}, 0) catch null;
 }
 
 // Every field of `Settings` that isn't a list is one key of the [renux] group, read and written
@@ -475,7 +484,6 @@ fn toKeyFile(s: *const Settings) error{OutOfMemory}!*glib.KeyFile {
     try writeList(kf, "hosts", "labels", labels);
     try writeList(kf, "hosts", "urls", urls);
     if (any_icon) try writeList(kf, "hosts", "icons", host_icons);
-    try writeList(kf, "paths", "recent", s.recent_paths.items);
     try writeList(kf, "links", "trusted", s.trusted_schemes.items);
     // Each shortcut is "keys<TAB>action<TAB>args".
     const lines = try al.alloc([]const u8, s.shortcuts.items.len);
@@ -506,6 +514,7 @@ const unwritable = "settings.ini can't be written, so changes made now aren't sa
 /// differ from it, so the changes another Renux window made in the meantime stay.
 var base: ?*glib.KeyFile = null;
 var dirty = false;
+var paths_dirty = false;
 var timer: c_uint = 0;
 
 /// The app was first called Compy and kept its files in ~/.config/compy under a [compy] group.
@@ -567,7 +576,7 @@ pub fn load() void {
     readScalars(kf, &current);
     const s = &current;
     readList(kf, "links", "trusted", &s.trusted_schemes);
-    readList(kf, "paths", "recent", &s.recent_paths);
+    const adopted = loadRecentPaths(kf);
     {
         var lines: std.ArrayList([]u8) = .empty;
         defer {
@@ -604,8 +613,55 @@ pub fn load() void {
     if (base) |old| old.unref();
     base = toKeyFile(&current) catch null;
     dirty = false;
+    // Written to state.ini, and settings.ini rewritten without them.
+    if (adopted) {
+        saveRecentPaths();
+        save();
+    }
     adoptOldGrouping(kf);
     migrateOldServer();
+}
+
+/// Reads the recent folders from state.ini. Older versions kept them in settings.ini's [paths],
+/// taken from there while state.ini doesn't exist yet. True when they were.
+fn loadRecentPaths(settings_kf: *glib.KeyFile) bool {
+    const f = stateFile() orelse return false;
+    defer gpa.free(f);
+    const kf = glib.KeyFile.new();
+    defer kf.unref();
+    if (kf.loadFromFile(f.ptr, .{}, null) != 0) {
+        readList(kf, "paths", "recent", &current.recent_paths);
+        return false;
+    }
+    readList(settings_kf, "paths", "recent", &current.recent_paths);
+    return settings_kf.hasGroup("paths") != 0;
+}
+
+/// Notes that the recent folders changed, written with the next save without touching
+/// settings.ini, so a pane changing folder doesn't change the person's settings file.
+fn saveRecentPaths() void {
+    paths_dirty = true;
+    if (timer == 0) timer = glib.timeoutAdd(1000, &onTimer, null);
+}
+
+fn flushRecentPaths() void {
+    const kf = glib.KeyFile.new();
+    defer kf.unref();
+    writeList(kf, "paths", "recent", current.recent_paths.items) catch return;
+    const d = std.fmt.allocPrintSentinel(gpa, "{s}/renux", .{stateRoot()}, 0) catch return;
+    defer gpa.free(d);
+    _ = glib.mkdirWithParents(d.ptr, 0o700);
+    const f = stateFile() orelse return;
+    defer gpa.free(f);
+    var err: ?*glib.Error = null;
+    if (kf.saveToFile(f.ptr, &err) == 0) {
+        if (err) |e| {
+            log.warn("state.ini can't be written: {s}", .{if (e.f_message) |m| std.mem.span(m) else "unknown error"});
+            e.free();
+        }
+        return;
+    }
+    paths_dirty = false;
 }
 
 /// Grouping was once a switch for sessions alone. Someone who had it on keeps it, written
@@ -806,9 +862,10 @@ pub fn flush() void {
         _ = glib.Source.remove(timer);
         timer = 0;
     }
-    if (!dirty) return;
     // A test that hasn't set up a folder of its own never reaches the person's real settings.
     if (@import("builtin").is_test and test_dir == null) return;
+    if (paths_dirty) flushRecentPaths();
+    if (!dirty) return;
     const mine = toKeyFile(&current) catch return;
     var keep = false;
     defer if (!keep) mine.unref();
@@ -820,6 +877,8 @@ pub fn flush() void {
         return;
     }
     merge(disk, mine, base);
+    // Recent folders from older versions, now in state.ini.
+    _ = disk.removeGroup("paths", null);
     const d = dir() orelse return;
     defer gpa.free(d);
     _ = glib.mkdirWithParents(d.ptr, 0o700);
@@ -880,6 +939,7 @@ fn clearForTest() void {
     if (base) |old| old.unref();
     base = null;
     dirty = false;
+    paths_dirty = false;
     problem = null;
 }
 
@@ -916,6 +976,10 @@ fn readTestFile() ![]u8 {
 }
 
 fn removeTestFolder(root: [:0]u8) void {
+    if (stateFile()) |f| {
+        _ = glib.unlink(f.ptr);
+        gpa.free(f);
+    }
     if (file()) |f| {
         _ = glib.unlink(f.ptr);
         gpa.free(f);
@@ -968,6 +1032,28 @@ test "every setting comes back as it was saved" {
     try std.testing.expect(std.mem.indexOf(u8, text, "recent-paths=false") != null);
     try std.testing.expect(std.mem.indexOf(u8, text, "cursor-style=bar") != null);
     try std.testing.expect(std.mem.indexOf(u8, text, "keep-awake-while-working=true") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "[paths]") == null);
+}
+
+test "recent folders move from settings.ini to state.ini" {
+    const root = try testFolder("[renux]\ntheme=Nord\n\n[paths]\nrecent=/old;\n");
+    defer removeTestFolder(root);
+    load();
+    try std.testing.expectEqualStrings("/old", current.recent_paths.items[0]);
+    flush();
+    const text = try readTestFile();
+    defer gpa.free(text);
+    try std.testing.expect(std.mem.indexOf(u8, text, "[paths]") == null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "theme=Nord") != null);
+    // A folder change writes state.ini only.
+    addRecentPath("/new");
+    flush();
+    const after = try readTestFile();
+    defer gpa.free(after);
+    try std.testing.expectEqualStrings(text, after);
+    load();
+    try std.testing.expectEqualStrings("/new", current.recent_paths.items[0]);
+    try std.testing.expectEqualStrings("/old", current.recent_paths.items[1]);
 }
 
 test "a save keeps what another window wrote, unknown keys and comments" {
