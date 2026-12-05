@@ -132,7 +132,7 @@ def main():
                     )
                     cases = [(mode, regular if mode.endswith("file") else image) for mode in [
                         "image", "texture", "file", "uri-file", "ctrlv-image", "ctrlv-file",
-                        "local-image", "local-file", "text", "ctrlv-text", "shell-ctrlv",
+                        "local-image", "local-file", "text", "ctrlv-text", "local-ctrlv-text", "shell-ctrlv",
                         "destroy-pane", "destroy-host", "invalid-image", "save-failure", "multiple-file",
                     ]]
                 if args.preview:
@@ -173,8 +173,12 @@ def main():
                         assert not list((root / "tmp").glob("renux-preview-*")), (mode, "Preview temp file leaked")
                         print(f"PASS preview {mode}: no terminal input", flush=True)
                         continue
-                    if args.clipboard and mode in ("text", "ctrlv-text", "shell-ctrlv"):
-                        assert pasted == ("ordinary clipboard text" if mode == "text" else "\x16"), (mode, pasted)
+                    if args.clipboard and mode in ("text", "ctrlv-text", "local-ctrlv-text", "shell-ctrlv"):
+                        # An agent on another computer gets this computer's clipboard, not a
+                        # Ctrl+V that would have it read its own. On this computer, and in a
+                        # shell anywhere, the key goes through as it is.
+                        typed = mode in ("local-ctrlv-text", "shell-ctrlv")
+                        assert pasted == ("\x16" if typed else "ordinary clipboard text"), (mode, pasted)
                         print(f"PASS {mode}: text/terminal shortcut preserved", flush=True)
                         continue
                     paths = shlex.split(pasted)

@@ -36,6 +36,19 @@ pub var previewed: ?*const fn (server: *Server, block_id: []const u8) bool = nul
 /// Space between pane cards; Tight packs them edge to edge with one line between.
 pub var gap: f64 = 8;
 pub var tight = false;
+/// Whether a pane shader is on: each card then draws its border in its own picture, for the
+/// shader to bend with the glass, and its own border and shadow make way.
+pub var shaded = false;
+var every: std.ArrayList(*Workspace) = .empty;
+
+/// A pane shader came or went: every card follows.
+pub fn setShaded(on: bool) void {
+    if (on == shaded) return;
+    shaded = on;
+    for (every.items) |ws| for (ws.panes.items) |p| {
+        if (on) p.frame.addCssClass("shaded") else p.frame.removeCssClass("shaded");
+    };
+}
 pub var show_headers = true;
 
 /// Where the window's corner (its buttons and the sidebar toggle) ends, in window pixels. A
@@ -309,6 +322,7 @@ pub const Workspace = struct {
         _ = gtk.EventControllerMotion.signals.motion.connect(motion, *Workspace, &hover, ws, .{});
         _ = gtk.EventControllerMotion.signals.leave.connect(motion, *Workspace, &hoverLeft, ws, .{});
         root.addController(motion.as(gtk.EventController));
+        every.append(gpa, ws) catch {};
         return ws;
     }
 
@@ -493,6 +507,7 @@ pub const Workspace = struct {
     /// Frees the workspace. Call it while `root` is still alive (before it leaves its parent)
     /// and while the server is: dropping the panes releases their terminals.
     pub fn destroy(ws: *Workspace) void {
+        if (std.mem.indexOfScalar(*Workspace, every.items, ws)) |i| _ = every.swapRemove(i);
         ws.clear();
         if (ws.bg_idle != 0) _ = glib.Source.remove(ws.bg_idle);
         if (ws.tick != 0) {
@@ -1076,11 +1091,11 @@ pub const Workspace = struct {
         tv.on_focus = .{ .ctx = ws, .f = clicked };
         const owned = gpa.dupe(u8, block_id) catch return;
 
-        // The title row: the program's tile and title, then this pane's buttons.
+        // The title row: the program's logo and title, then this pane's buttons.
         const row = gtk.Box.new(.horizontal, 2);
         row.as(gtk.Widget).addCssClass("pane-title");
         row.as(gtk.Widget).setVisible(@intFromBool(show_headers));
-        const tile = blockicon.create(ws.server, block_id, 16);
+        const tile = blockicon.createBare(ws.server, block_id, 14);
         row.append(tile);
         const label = gtk.Label.new(null);
         label.as(gtk.Widget).addCssClass("title");
@@ -1199,6 +1214,7 @@ pub const Workspace = struct {
         _ = gtk.EventControllerMotion.signals.enter.connect(enter, *Workspace, &pointerEntered, ws, .{});
         frame.addController(enter.as(gtk.EventController));
         if (floating) frame.addCssClass("floating");
+        if (shaded) frame.addCssClass("shaded");
         frame.setOpacity(0);
         frame.setParent(ws.root);
         ws.panes.append(gpa, .{
@@ -1439,6 +1455,16 @@ pub const Workspace = struct {
             if (p.frame.getMapped() == 0) continue;
             var at: graphene.Rect = undefined;
             if (p.frame.computeBounds(target, &at) == 0) continue;
+            // Under a pane shader the blur follows the glass as the shader leaves it, such as a
+            // CRT's bulging screen, and the desktop shows plainly around it.
+            if (shaded) if (p.term.blurOutline()) |shape| {
+                const sv = p.term.shaderWidget();
+                var inner: graphene.Rect = undefined;
+                if (sv.computeBounds(target, &inner) != 0) {
+                    out.append(gpa, .{ .x = inner.f_origin.f_x + dx, .y = inner.f_origin.f_y + dy, .w = inner.f_size.f_width, .h = inner.f_size.f_height, .outline = shape.rows.items, .band = shape.band, .outline_key = shape.key }) catch return;
+                    continue;
+                }
+            };
             // Joined panes are square; the card behind them, below, has the round corners.
             const radius: f64 = if (p.joined) 0 else if (!tight) 11 else if (p.floating) 8 else 0;
             out.append(gpa, .{ .x = at.f_origin.f_x + dx, .y = at.f_origin.f_y + dy, .w = at.f_size.f_width, .h = at.f_size.f_height, .radius = radius }) catch return;

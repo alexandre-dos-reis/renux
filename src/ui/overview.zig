@@ -13,7 +13,7 @@
 //! The zoom runs on a spring, so it settles a touch past the grid and comes back, and a key
 //! pressed part-way turns it around from where it is. The tabs around the one zoomed out of
 //! land after it, the farthest last. The ring slides from tab to tab on a quicker spring of
-//! its own, and gives a little when a key has nowhere to send it. Names, dots, ring and foot
+//! its own, and gives a little when a key has nowhere to send it. Names, dots and ring
 //! come in over the second half of the zoom, and a preview fades in over the plain card that
 //! stood for it.
 //!
@@ -39,6 +39,7 @@ const Workspace = workspace_mod.Workspace;
 const K = @import("../terminal/keys.zig");
 const programs = @import("../icons/programs.zig");
 const settings = @import("../settings/settings.zig");
+const icons = @import("../icons/icons.zig");
 const wayland = @import("../platform/wayland.zig");
 
 const gpa = std.heap.c_allocator;
@@ -65,9 +66,8 @@ const fade_ms: f64 = 200;
 /// waits before it starts, and the size they land from.
 const land_wait: f64 = 0.3;
 const land_from: f64 = 0.88;
-/// How far the names and the foot rise into place as the grid appears.
+/// How far the names rise into place as the grid appears.
 const name_rise: f64 = 6;
-const foot_rise: f64 = 16;
 /// How far the ring stands off the tab it is around.
 const ring_gap: f64 = 4;
 /// The most pictures of tabs kept between one opening of the overview and the next.
@@ -94,8 +94,10 @@ const Tile = struct {
     session_id: []u8,
     window_id: []u8,
     label: *gtk.Label,
-    /// The host's name in the tab's top left corner, for a tab on another computer.
-    host_chip: *gtk.Label,
+    /// The host's icon and name in the tab's top left corner, for a tab on another computer,
+    /// and what they were made from, so they are made again only when the host is edited.
+    host_chip: *gtk.Box,
+    chip_for: u64 = 0,
     /// One dot for each agent in the tab, in its top right corner, and what they were made
     /// from, so they are made again only when an agent's state changes.
     badges: *gtk.Box,
@@ -131,7 +133,8 @@ const Group = struct {
     count: usize,
     rect: [4]f64 = .{ 0, 0, 0, 0 },
     card: *gtk.Widget,
-    label: *gtk.Label,
+    /// Its name, after the host's icon when the tabs are grouped by host.
+    label: *gtk.Widget,
 };
 
 /// A new tab was asked for in a session. It is gone to when the server shows it: the first tab
@@ -152,9 +155,6 @@ pub const Overview = struct {
     app: *app_mod.App,
     area: *Area,
     ring: *gtk.Widget,
-    /// Group the tabs by session or by host, or not, in the order of `settings.Grouping`
-    /// after none.
-    group_buttons: [2]*gtk.ToggleButton,
     tiles: std.ArrayList(Tile) = .empty,
     /// One for each session or host while tabs are grouped, none otherwise.
     groups: std.ArrayList(Group) = .empty,
@@ -214,18 +214,7 @@ pub const Overview = struct {
         ring.as(gtk.Widget).addCssClass("overview-ring");
         ring.as(gtk.Widget).setCanTarget(0);
         ring.as(gtk.Widget).setParent(w);
-        var group_buttons: [2]*gtk.ToggleButton = undefined;
-        for (&group_buttons, [_][:0]const u8{ "By session", "By host" }, [_]settings.Grouping{ .session, .host }) |*slot, name, grouping| {
-            const button = gtk.ToggleButton.newWithLabel(name.ptr);
-            button.as(gtk.Widget).addCssClass("pill");
-            button.as(gtk.Widget).addCssClass("overview-button");
-            button.as(gtk.Widget).setFocusable(0);
-            button.setActive(@intFromBool(settings.current.overview_grouping == grouping));
-            button.as(gtk.Widget).setParent(w);
-            slot.* = button;
-        }
-        o.* = .{ .app = a, .area = area, .ring = ring.as(gtk.Widget), .group_buttons = group_buttons };
-        for (group_buttons) |button| _ = gtk.ToggleButton.signals.toggled.connect(button, *Overview, &groupToggled, o, .{});
+        o.* = .{ .app = a, .area = area, .ring = ring.as(gtk.Widget) };
         area.overview = o;
         current = o;
         workspace_mod.previewed = &previewShows;
@@ -245,6 +234,11 @@ pub const Overview = struct {
 
     pub fn shown(o: *Overview) bool {
         return o.open;
+    }
+
+    /// Whether it is on its way into a tab, and so as good as closed.
+    pub fn goingIn(o: *Overview) bool {
+        return o.open and o.animating and o.to == 0;
     }
 
     pub fn toggle(o: *Overview) void {
@@ -310,6 +304,7 @@ pub const Overview = struct {
         }
         o.startTick();
         o.widget().queueAllocate();
+        a.footChanged();
     }
 
     /// Measures which part of a tab's place its panes cover, from the window's own panes: the
@@ -391,6 +386,7 @@ pub const Overview = struct {
         o.frosting = false;
         o.app.frost();
         const a = o.app;
+        a.footChanged();
         if (!a.board.shown()) {
             a.stack.as(gtk.Widget).setOpacity(1);
             if (a.workspace) |ws| ws.grabFocus();
@@ -547,26 +543,15 @@ pub const Overview = struct {
         return moving;
     }
 
-    /// A button going on groups the tabs its way; the one in use going off ungroups them.
-    fn groupToggled(button: *gtk.ToggleButton, o: *Overview) callconv(.c) void {
-        const i = std.mem.indexOfScalar(*gtk.ToggleButton, &o.group_buttons, button) orelse return;
-        const grouping: settings.Grouping = @fromBackingInt(@intCast(i + 1));
-        if (button.getActive() != 0) {
-            o.setGrouping(grouping);
-        } else if (settings.current.overview_grouping == grouping) {
-            o.setGrouping(.none);
-        }
-    }
-
     /// Shows the tabs one by one, or together by session or by host, each group under its name.
-    fn setGrouping(o: *Overview, grouping: settings.Grouping) void {
+    pub fn setGrouping(o: *Overview, grouping: settings.Grouping) void {
         const differs = settings.current.overview_grouping != grouping;
         if (differs) {
             settings.current.overview_grouping = grouping;
             settings.save();
         }
-        // Setting a button runs `groupToggled`, which comes back here with nothing to change.
-        for (o.group_buttons, 1..) |button, i| button.setActive(@intFromBool(@backingInt(grouping) == i));
+        // The buttons at the foot show it, pressed by `s` as much as by a click.
+        if (o.app.group_foot) |f| f.sync();
         if (!differs or !o.open) return;
         // The tabs' names change with the grouping, and the tabs glide to their new places.
         o.sync();
@@ -578,7 +563,7 @@ pub const Overview = struct {
     fn regroup(o: *Overview) void {
         for (o.groups.items) |g| {
             g.card.unparent();
-            g.label.as(gtk.Widget).unparent();
+            g.label.unparent();
         }
         o.groups.clearRetainingCapacity();
         const grouping = settings.current.overview_grouping;
@@ -593,23 +578,27 @@ pub const Overview = struct {
             card.as(gtk.Widget).addCssClass("overview-group");
             card.as(gtk.Widget).setCanTarget(0);
             card.as(gtk.Widget).setParent(o.widget());
-            const label = gtk.Label.new(null);
-            label.as(gtk.Widget).addCssClass("overview-name");
+            const heading = gtk.Box.new(.horizontal, 6);
+            heading.as(gtk.Widget).addCssClass("overview-name");
             // A session's name is told from its tabs' where there is no card around them.
-            label.as(gtk.Widget).addCssClass("overview-session");
+            heading.as(gtk.Widget).addCssClass("overview-session");
             // A session's name is lit like the name of the tab the ring is on, not dimmed.
-            label.as(gtk.Widget).addCssClass("chosen");
-            label.as(gtk.Widget).setCanTarget(0);
-            label.setEllipsize(.end);
+            heading.as(gtk.Widget).addCssClass("chosen");
+            heading.as(gtk.Widget).setCanTarget(0);
+            if (grouping == .host) heading.append(icons.image(icons.host(settings.iconFor(first.host.server.url)), 14));
+            const text = gtk.Label.new(null);
+            text.setEllipsize(.end);
+            heading.append(text.as(gtk.Widget));
             var name: [200]u8 = undefined;
             const group_name = if (grouping == .host) first.host.label else for (first.host.server.sessions.items) |se| {
                 if (std.mem.eql(u8, se.id, first.session_id)) break se.label;
             } else "Session";
-            if (std.fmt.bufPrintSentinel(&name, "{s}", .{group_name}, 0)) |z| label.setText(z.ptr) else |_| {}
-            label.as(gtk.Widget).setParent(o.widget());
+            if (std.fmt.bufPrintSentinel(&name, "{s}", .{group_name}, 0)) |z| text.setText(z.ptr) else |_| {}
+            const label = heading.as(gtk.Widget);
+            label.setParent(o.widget());
             o.groups.append(gpa, .{ .first = i, .count = j - i, .card = card.as(gtk.Widget), .label = label }) catch {
                 card.as(gtk.Widget).unparent();
-                label.as(gtk.Widget).unparent();
+                label.unparent();
             };
             i = j;
         }
@@ -643,6 +632,25 @@ pub const Overview = struct {
             const name = t.label.as(gtk.Widget);
             if (i == o.selected) name.addCssClass("chosen") else name.removeCssClass("chosen");
         }
+    }
+
+    /// Puts the host's icon and name in a tab's chip, again only when either changed.
+    fn fillChip(t: *Tile) void {
+        const h = t.host;
+        const icon = settings.iconFor(h.server.url);
+        var hasher = std.hash.Wyhash.init(@backingInt(icon));
+        hasher.update(h.label);
+        const made_from = hasher.final() | 1;
+        if (made_from == t.chip_for) return;
+        t.chip_for = made_from;
+        const chip = t.host_chip;
+        while (chip.as(gtk.Widget).getFirstChild()) |child| chip.remove(child);
+        chip.append(icons.image(icons.host(icon), 12));
+        const name = gtk.Label.new(null);
+        name.setEllipsize(.end);
+        var host_name: [128]u8 = undefined;
+        if (std.fmt.bufPrintSentinel(&host_name, "{s}", .{h.label}, 0)) |z| name.setText(z.ptr) else |_| {}
+        chip.append(name.as(gtk.Widget));
     }
 
     /// The tabs changed on a server: the grid follows.
@@ -761,6 +769,7 @@ pub const Overview = struct {
                     std.fmt.bufPrintSentinel(&name, "{s} · {s}", .{ session.label, tab_name }, 0) catch "Tab";
                 tile.label.setText(text.ptr);
                 // Grouped by host, the group's name says which computer; the chip would repeat it.
+                fillChip(&tile);
                 tile.host_chip.as(gtk.Widget).setVisible(@intFromBool(h.remote() and grouping != .host));
                 o.markAgents(&tile, w);
                 next.append(gpa, tile) catch o.free(&tile);
@@ -820,12 +829,10 @@ pub const Overview = struct {
         label.setEllipsize(.end);
         label.as(gtk.Widget).setParent(w);
         // A tab on another computer says which, so it isn't taken for one on this computer.
-        const chip = gtk.Label.new(null);
-        var host_name: [128]u8 = undefined;
-        if (std.fmt.bufPrintSentinel(&host_name, "{s}", .{h.label}, 0)) |z| chip.setText(z.ptr) else |_| {}
+        // `fillChip` puts the host's icon and name in it.
+        const chip = gtk.Box.new(.horizontal, 4);
         chip.as(gtk.Widget).addCssClass("overview-host");
         chip.as(gtk.Widget).setCanTarget(0);
-        chip.setEllipsize(.end);
         chip.as(gtk.Widget).setVisible(@intFromBool(h.remote()));
         chip.as(gtk.Widget).setParent(w);
         const badges = gtk.Box.new(.horizontal, 5);
@@ -961,7 +968,7 @@ pub const Overview = struct {
     }
 
     /// Gives every child its place: the previews, the plain cards, names and dots, the
-    /// sessions' cards, the ring, and the buttons at the foot.
+    /// sessions' cards and the ring. The buttons at the foot are `group_foot.zig`'s.
     fn layout(o: *Overview) void {
         const n = o.tiles.items.len;
         const full_w = o.size[0];
@@ -1008,7 +1015,7 @@ pub const Overview = struct {
         }
         for (o.groups.items) |g| {
             place(g.card, g.rect[2], g.rect[3], g.rect[0], g.rect[1], 1);
-            placeUnder(g.label.as(gtk.Widget), g.rect);
+            placeUnder(g.label, g.rect);
         }
         // The ring goes around the panes themselves, a little off them, not around the tab's
         // whole place, which is larger by the margins the panes keep in the window.
@@ -1021,20 +1028,6 @@ pub const Overview = struct {
         }
         o.ring_at = .{ home[0] + o.ring_off[0], home[1] + o.ring_off[1] };
         place(o.ring, @round(sel[2]) + 2 * ring_gap, @round(sel[3]) + 2 * ring_gap, o.ring_at[0], o.ring_at[1], 1);
-        // The buttons in the middle of the foot.
-        const buttons = [_]*gtk.Widget{ o.group_buttons[0].as(gtk.Widget), o.group_buttons[1].as(gtk.Widget) };
-        var sizes: [buttons.len][2]f64 = undefined;
-        var row_w: f64 = 0;
-        for (buttons, 0..) |b, i| {
-            sizes[i] = natural(b);
-            row_w += sizes[i][0];
-        }
-        row_w += 8 * @as(f64, buttons.len - 1);
-        var x = @round((full_w - row_w) / 2);
-        for (buttons, 0..) |b, i| {
-            place(b, sizes[i][0], sizes[i][1], x, @round(full_h - sizes[i][1] - 16), 1);
-            x += sizes[i][0] + 8;
-        }
     }
 
     /// The part of the grid on screen now: the focus tab's place when zoomed in, all of it
@@ -1066,6 +1059,8 @@ pub const Overview = struct {
         const now = clock.getFrameTime();
         const dt = if (o.last_frame == 0) 1.0 / 60.0 else std.math.clamp(@as(f64, @floatFromInt(now - o.last_frame)) / 1_000_000, 0.001, 0.05);
         o.last_frame = now;
+        // The zoom may have turned to go into a tab, or turned back.
+        o.app.footChanged();
         if (!o.held and o.advance(dt)) return 1;
         o.tick = 0;
         return 0;
@@ -1378,7 +1373,7 @@ pub const Overview = struct {
         const out = std.math.clamp(o.zoom, 0, 1);
         // Without its background the window draws nothing behind the panes, and nothing is drawn
         // behind the grid either: each tab lies straight on the desktop, like a window of its own.
-        // What belongs to the grid, its names, dots, ring and foot, comes in over the second
+        // What belongs to the grid, its names, dots and ring, comes in over the second
         // half of the zoom.
         const chrome = smooth((out - 0.5) / 0.5);
         var far: f64 = 1;
@@ -1444,7 +1439,7 @@ pub const Overview = struct {
         }
         sn.restore();
         if (chrome <= 0.01) return;
-        // The names, dots and hosts, and the foot. They are drawn at their own size: text
+        // The names, dots and hosts. They are drawn at their own size: text
         // drawn at a new size every frame has every glyph made again each time, which is
         // slow. At the grid they are where the layout put them; while the zoom runs each
         // follows its tab, and the names rise the last of their way into place.
@@ -1473,18 +1468,13 @@ pub const Overview = struct {
             o.drawAt(sn, host, .left, left + 8, top + 8);
         }
         for (o.groups.items) |g| {
-            const name = g.label.as(gtk.Widget);
+            const name = g.label;
             if (!o.animating) {
                 w.snapshotChild(name, sn);
                 continue;
             }
             o.drawAt(sn, name, .middle, (g.rect[0] + g.rect[2] / 2 - v[0]) * k, (g.rect[1] + g.rect[3] - v[1]) * k + 10 + rise);
         }
-        // The foot comes up from below as it appears.
-        sn.save();
-        sn.translate(&.{ .f_x = 0, .f_y = @floatCast(foot_rise * (1 - smooth(out))) });
-        for (o.group_buttons) |foot| w.snapshotChild(foot.as(gtk.Widget), sn);
-        sn.restore();
         sn.pop();
     }
 };

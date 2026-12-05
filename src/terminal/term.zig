@@ -354,6 +354,39 @@ pub const Term = struct {
         return wrapped;
     }
 
+    /// The last `want` lines with text on them of the live screen, which is `cols` by `rows`,
+    /// oldest first: what a glance at the pane would read. Nothing that is drawn is touched.
+    /// The lines are allocated with `al`.
+    pub fn tailLines(self: *Term, al: std.mem.Allocator, want: usize, cols: u16, rows: u16) [][]u8 {
+        var found: std.ArrayList([]u8) = .empty;
+        var y: usize = rows;
+        while (y > 0 and found.items.len < want) {
+            y -= 1;
+            var line: std.ArrayList(u8) = .empty;
+            for (0..cols) |x| {
+                var point = std.mem.zeroes(c.GhosttyPoint);
+                point.tag = c.GHOSTTY_POINT_TAG_ACTIVE;
+                point.value.coordinate = .{ .x = @intCast(x), .y = @intCast(y) };
+                var ref = std.mem.zeroes(c.GhosttyGridRef);
+                var raw: c.GhosttyCell = 0;
+                if (c.ghostty_terminal_grid_ref(self.term, point, &ref) != c.GHOSTTY_SUCCESS or c.ghostty_grid_ref_cell(&ref, &raw) != c.GHOSTTY_SUCCESS) break;
+                var cp: u32 = 0;
+                var wide: c.GhosttyCellWide = c.GHOSTTY_CELL_WIDE_NARROW;
+                _ = c.ghostty_cell_get(raw, c.GHOSTTY_CELL_DATA_CODEPOINT, &cp);
+                _ = c.ghostty_cell_get(raw, c.GHOSTTY_CELL_DATA_WIDE, &wide);
+                // The second half of a wide character has nothing of its own.
+                if (wide != c.GHOSTTY_CELL_WIDE_NARROW and wide != c.GHOSTTY_CELL_WIDE_WIDE) continue;
+                var utf: [4]u8 = undefined;
+                const n = std.unicode.utf8Encode(std.math.cast(u21, if (cp == 0) ' ' else cp) orelse continue, &utf) catch continue;
+                line.appendSlice(al, utf[0..n]) catch break;
+            }
+            const text = std.mem.trimEnd(u8, line.items, " ");
+            if (text.len > 0) found.append(al, al.dupe(u8, text) catch break) catch break;
+        }
+        std.mem.reverse([]u8, found.items);
+        return found.items;
+    }
+
     pub fn selectGrid(self: *Term, range: @import("copymode.zig").Selection) void {
         var sel = std.mem.zeroes(c.GhosttySelection);
         if (!self.screenRef(range.start, &sel.start) or !self.screenRef(range.end, &sel.end)) return;

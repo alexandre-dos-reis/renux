@@ -42,6 +42,9 @@ pub const CursorLayer = extern struct {
     fn snapshot(self: *Self, sn: *gtk.Snapshot) callconv(.c) void {
         if (!shader.cursor.active()) return;
         const tv = (current orelse return)() orelse return;
+        // Under a pane's shader the pane draws the cursor's effect itself, so the shader
+        // bends it with the text.
+        if (shader.cursorInPanes() and tv.shader_drawn) return;
         const canvas = tv.widget();
         const w = self.as(gtk.Widget);
         if (canvas.getMapped() == 0) return;

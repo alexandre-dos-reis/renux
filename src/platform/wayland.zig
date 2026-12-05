@@ -125,7 +125,20 @@ pub var said: u32 = 0;
 
 /// A part of the window to blur, in the window's own units, with corners as round as the
 /// card it lies behind.
-pub const Part = struct { x: f64, y: f64, w: f64, h: f64, radius: f64 = 0 };
+pub const Part = struct {
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+    radius: f64 = 0,
+    /// An outline of its own, such as a pane's bent by a CRT shader: for each band of `band`
+    /// from the top, how far in the part starts from the left and from the right, or null
+    /// where it has nothing. The radius is left out then.
+    outline: []const ?[2]f32 = &.{},
+    band: f64 = 0,
+    /// Which outline it is, so a new one at the same place is told to the desktop too.
+    outline_key: u64 = 0,
+};
 
 /// The region being put together, and the window's size, which it is kept inside: Hyprland
 /// 0.57 blurs nothing at all while any of a region is outside the window.
@@ -170,6 +183,21 @@ const Naming = struct {
 pub fn blurParts(surface: *anyopaque, parts: []const Part) void {
     const n = Naming.start(surface) orelse return;
     for (parts) |p| {
+        if (p.outline.len > 0 and p.band > 0) {
+            // Each run of bands that starts and ends in the same place is one rectangle.
+            var from: usize = 0;
+            while (from < p.outline.len) {
+                var to = from + 1;
+                while (to < p.outline.len and std.meta.eql(p.outline[to], p.outline[from])) to += 1;
+                if (p.outline[from]) |in| {
+                    const top = p.y + @as(f64, @floatFromInt(from)) * p.band;
+                    const bottom = @min(p.y + p.h, p.y + @as(f64, @floatFromInt(to)) * p.band);
+                    n.add(p.x + in[0], top, p.x + p.w - in[1], bottom);
+                }
+                from = to;
+            }
+            continue;
+        }
         const r = @floor(@max(0, @min(p.radius, p.w / 2, p.h / 2)));
         n.add(p.x, p.y + r, p.x + p.w, p.y + p.h - r);
         var line: f64 = 0;

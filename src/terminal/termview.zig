@@ -223,7 +223,7 @@ test "clipboard upload integration" {
         try std.testing.expect(clipboard.setContent(provider) != 0);
     }
     server.message.clearRetainingCapacity();
-    const ctrl_v = std.mem.startsWith(u8, mode, "ctrlv-") or std.mem.eql(u8, mode, "shell-ctrlv");
+    const ctrl_v = std.mem.indexOf(u8, mode, "ctrlv") != null;
     try std.testing.expectEqual(@as(c_int, 1), v.handleKey('v', if (ctrl_v) keys.ctrl else keys.ctrl | keys.shift));
     const destroying = std.mem.startsWith(u8, mode, "destroy-");
     const failed = std.mem.eql(u8, mode, "invalid-image") or std.mem.eql(u8, mode, "save-failure");
@@ -391,6 +391,9 @@ pub var cursor_accent: u32 = 0;
 pub var theme_green: u32 = 0;
 /// How opaque a terminal's own background is.
 pub var term_opacity: f64 = 1;
+/// The card's usual border color as 0xRRGGBB. Under a pane shader the border is drawn in the
+/// card's picture, so it bends too; with the keyboard it takes the highlight's color.
+pub var card_stroke: u32 = 0;
 /// Told each time a pane has drawn, so the window's cursor layer can follow its cursor.
 pub var on_drawn: ?*const fn (v: *TermView) void = null;
 /// Set while the sidebar's edge is being dragged: panes keep the size their programs have, so
@@ -488,6 +491,7 @@ pub const ShaderSource = extern struct {
         }
         const own = gtk.Snapshot.new();
         children(w, own);
+        drawCardBorder(w, own);
         const node = own.freeToNode() orelse {
             v.shader_drawn = false;
             return;
@@ -498,6 +502,39 @@ pub const ShaderSource = extern struct {
         if (v.widget().computePoint(w, &.{ .f_x = 0, .f_y = 0 }, &at) != 0) v.shader_origin = .{ at.f_x, at.f_y };
         v.shader_drawn = shader.updateInput(&v.shader_pane, w, node);
         if (!v.shader_drawn) sn.appendNode(node);
+    }
+
+    /// The card's border, at the edge of the picture rather than around it, so the shader bends
+    /// it with the glass: the card's own is hidden meanwhile (`Workspace.setShaded`). Drawn as
+    /// the card's CSS has it: a faint line, or with the keyboard the accent and a ring of it.
+    fn drawCardBorder(w: *gtk.Widget, sn: *gtk.Snapshot) void {
+        const card = w.getParent() orelse return;
+        const tight = if (w.getRoot()) |r| r.as(gtk.Widget).hasCssClass("tight") != 0 else false;
+        const floating = card.hasCssClass("floating") != 0;
+        if (card.hasCssClass("joined") != 0 or (tight and !floating)) return;
+        const width: f32 = @floatFromInt(w.getWidth());
+        const height: f32 = @floatFromInt(w.getHeight());
+        if (width < 4 or height < 4) return;
+        // The card's corner, less the border's width, which is now inside it.
+        const radius: f32 = if (tight) 7 else 10;
+        const line = struct {
+            fn draw(s: *gtk.Snapshot, inset: f32, wd: f32, ht: f32, r: f32, color: u32, alpha: f32) void {
+                var outline: gsk.RoundedRect = undefined;
+                const bounds: graphene.Rect = .{ .f_origin = .{ .f_x = inset, .f_y = inset }, .f_size = .{ .f_width = wd - 2 * inset, .f_height = ht - 2 * inset } };
+                _ = outline.initFromRect(&bounds, @max(0, r - inset));
+                const c = rgba(color, alpha);
+                s.appendBorder(&outline, &.{ 1, 1, 1, 1 }, &.{ c, c, c, c });
+            }
+        };
+        // With the keyboard: the highlight as Settings has it, in its color and strength, and a
+        // fainter ring of it outside, here the outer line.
+        const prefs = &settings.current;
+        const accent = if (prefs.highlight_color != 0) prefs.highlight_color else cursor_accent;
+        if (card.hasCssClass("focused") != 0 and prefs.highlight_border and accent != 0) {
+            const strength: f32 = @floatCast(prefs.highlight_opacity);
+            line.draw(sn, 0, width, height, radius, accent, strength * 0.4);
+            line.draw(sn, 1, width, height, radius, accent, strength);
+        } else if (card_stroke != 0) line.draw(sn, 0, width, height, radius, card_stroke, 1);
     }
 
     fn dispose(self: *Self) callconv(.c) void {
@@ -557,13 +594,13 @@ const ShaderView = extern struct {
         _ = shader.drawOutput(&v.shader_pane, &look, focused, sn);
         // A shader that moves with time draws the pane with the keyboard again every frame, as
         // Ghostty does; the others keep their last frame until the pane changes.
-        if (focused and v.shader_tick == 0 and shader.pane.wantsFrames(&v.shader_pane)) v.shader_tick = self.as(gtk.Widget).addTickCallback(&shaderTick, v, null);
+        if (focused and v.shader_tick == 0 and shader.paneWantsFrames(&v.shader_pane)) v.shader_tick = self.as(gtk.Widget).addTickCallback(&shaderTick, v, null);
     }
 
     fn shaderTick(widget: *gtk.Widget, _: *gdk.FrameClock, data: ?*anyopaque) callconv(.c) c_int {
         const v: *TermView = @ptrCast(@alignCast(data.?));
         widget.queueDraw();
-        if (v.widget().hasFocus() != 0 and shader.pane.wantsFrames(&v.shader_pane)) return 1;
+        if (v.widget().hasFocus() != 0 and shader.paneWantsFrames(&v.shader_pane)) return 1;
         // One more frame is drawn, so a fading effect doesn't stay half done.
         v.shader_tick = 0;
         return 0;
@@ -947,6 +984,12 @@ pub const TermView = struct {
     }
 
     /// The custom shader's picture of the pane, laid over the card's content.
+    /// The outline of the pane's glass as its shader leaves it, while one is drawing it.
+    pub fn blurOutline(v: *TermView) ?*const shader.Shape {
+        if (!v.shader_drawn or !shader.pane.active()) return null;
+        return shader.measureShape(&v.shader_pane);
+    }
+
     pub fn shaderWidget(v: *TermView) *gtk.Widget {
         return v.shader_view.?.as(gtk.Widget);
     }
@@ -1359,11 +1402,14 @@ pub const TermView = struct {
         if (keys.rexName(&name_buf, keyval, gdk.keyvalToUnicode(keyval), mods)) |name| {
             if (v.chord(name)) return 1;
         }
-        // Agents use Ctrl+V for attachments; shells still need it for literal-next.
+        // Agents use Ctrl+V for attachments; shells still need it for literal-next. A file or
+        // a picture is Renux's to hand over. Text the agent fetches itself, from the clipboard
+        // of the computer it runs on: on another computer that is not where the person copied,
+        // so there Renux pastes its own clipboard and the agent never looks at the other one.
         if (mods == keys.ctrl and (keyval == 'v' or keyval == 'V')) if (v.server.blockInfo(v.block_id)) |info| {
             if (programs.isAgent(info.program) or programs.isAgent(info.status_app)) {
                 const clipboard = v.widget().getClipboard();
-                if (clipboardKind(clipboard.getFormats()) != .text) {
+                if (v.onRemoteHost() or clipboardKind(clipboard.getFormats()) != .text) {
                     v.pasteFrom(clipboard);
                     return 1;
                 }

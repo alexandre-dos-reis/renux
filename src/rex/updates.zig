@@ -24,10 +24,10 @@ var asking: [3]bool = @splat(false);
 /// Called when a channel's newest release becomes known.
 pub var changed: ?*const fn () void = null;
 
-/// The channel a version came from: a snapshot is `0.0.` and its build time, as in
-/// `0.0.1792508098-g07b896`; a preview says so, as in `0.1.0-preview.14`.
+/// Current snapshots name their channel; older ones used `0.0.<timestamp>-g<commit>`.
 pub fn channelOf(version: []const u8) Channel {
     if (std.mem.indexOf(u8, version, "preview") != null) return .preview;
+    if (std.mem.indexOf(u8, version, "-snapshot.") != null) return .snapshot;
     if (std.mem.startsWith(u8, version, "0.0.") and version.len > 4 and std.ascii.isDigit(version[4])) return .snapshot;
     return .stable;
 }
@@ -49,10 +49,10 @@ pub fn isNewer(candidate: []const u8, running: []const u8) bool {
 /// A snapshot's version without its commit: `0.0.1792508098-g07b896` to `0.0.1792508098`.
 /// Packages spell the separator as a dash, a dot or an underscore.
 fn numbered(version: []const u8) []const u8 {
-    if (channelOf(version) != .snapshot) return version;
-    var i: usize = 4;
-    while (i < version.len and std.ascii.isDigit(version[i])) i += 1;
-    return version[0..i];
+    if (channelOf(version) == .snapshot) {
+        if (std.mem.indexOfScalar(u8, version, 'g')) |commit| return version[0..commit];
+    }
+    return version;
 }
 
 const Numbers = struct {
@@ -117,6 +117,8 @@ fn versionIn(text: []const u8) ?[]u8 {
 }
 
 test channelOf {
+    try std.testing.expectEqual(Channel.snapshot, channelOf("0.1.0-snapshot.2588"));
+    try std.testing.expectEqual(Channel.snapshot, channelOf("1.0.0-snapshot.2912"));
     try std.testing.expectEqual(Channel.snapshot, channelOf("0.0.1792508098-g07b896"));
     try std.testing.expectEqual(Channel.snapshot, channelOf("0.0.1792508098.g07b896"));
     try std.testing.expectEqual(Channel.preview, channelOf("0.1.0-preview.14"));
@@ -125,6 +127,10 @@ test channelOf {
 }
 
 test isNewer {
+    try std.testing.expect(isNewer("1.0.0-snapshot.2912", "0.1.0-snapshot.2588"));
+    try std.testing.expect(isNewer("1.0.0-snapshot.10", "1.0.0-snapshot.9"));
+    try std.testing.expect(!isNewer("1.0.0-snapshot.9", "1.0.0-snapshot.10"));
+    try std.testing.expect(!isNewer("1.0.0-snapshot.2912", "1.0.0-snapshot.2912"));
     try std.testing.expect(isNewer("0.0.1794342211-g98dc41", "0.0.1793645657-gd018d2"));
     try std.testing.expect(!isNewer("0.0.1793645657-gd018d2", "0.0.1794342211-g98dc41"));
     // The same build under a package's spelling, and a commit whose digits would count.

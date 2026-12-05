@@ -13,9 +13,10 @@ const draw = @import("../util/draw.zig");
 const settings = @import("settings.zig");
 const themes = @import("../theme/themes.zig");
 const termview = @import("../terminal/termview.zig");
+const programs = @import("../icons/programs.zig");
 
 /// What a card shows.
-pub const Art = enum(usize) { scheme_auto, scheme_light, scheme_dark, tabs_left, tabs_right, tabs_above, panes_roomy, panes_compact };
+pub const Art = enum(usize) { scheme_auto, scheme_light, scheme_dark, tabs_left, tabs_right, tabs_above, panes_roomy, panes_compact, hover_list, hover_map, hover_peek, hover_timeline };
 
 /// A live sample of how the terminal draws something.
 pub const Sample = enum(usize) { typography, cursor, selection };
@@ -94,6 +95,10 @@ fn drawCard(area: *gtk.DrawingArea, cr: *cairo.Context, wi: c_int, hi: c_int, da
     cr.closePath();
     cr.fill();
 
+    switch (kind) {
+        .hover_list, .hover_map, .hover_peek, .hover_timeline => return hoverCard(cr, kind, w, h),
+        else => {},
+    }
     // The little window on it.
     const ww = w * 0.56;
     const wh = h * 0.60;
@@ -136,6 +141,7 @@ fn drawCard(area: *gtk.DrawingArea, cr: *cairo.Context, wi: c_int, hi: c_int, da
             }
             cr.fill();
         },
+        .hover_list, .hover_map, .hover_peek, .hover_timeline => unreachable,
         .panes_roomy, .panes_compact => {
             const paper: u32 = if (isDark()) dark else light;
             const line: u32 = if (paper == dark) 0xe6e6e6 else 0x2a2a2e;
@@ -152,6 +158,106 @@ fn drawCard(area: *gtk.DrawingArea, cr: *cairo.Context, wi: c_int, hi: c_int, da
             draw.roundRect(cr, left + iw * 0.5 + gap / 2, top + ih * 0.5 + gap / 2, iw * 0.5 - gap / 2, ih * 0.5 - gap / 2, r);
             cr.fill();
         },
+    }
+}
+
+/// A window's hover card in miniature, in one of its four styles: bars for names, small
+/// squares for programs, and dots in the colors of a pane that is working and one that waits.
+fn hoverCard(cr: *cairo.Context, kind: Art, w: f64, h: f64) void {
+    const paper: u32 = if (isDark()) 0x26262a else 0xf7f7f9;
+    const line: u32 = if (isDark()) 0xe6e6e6 else 0x2a2a2e;
+    const working: u32 = 0x5aa9ff;
+    const blocked: u32 = 0xffa424;
+    const x = w * 0.14;
+    const y = h * 0.13;
+    const cw = w * 0.72;
+    const ch = h * 0.74;
+    rgb(cr, 0x000000, 0.25);
+    draw.roundRect(cr, x - 0.5, y + 1, cw + 1, ch + 1, 6.5);
+    cr.fill();
+    rgb(cr, paper, 1);
+    draw.roundRect(cr, x, y, cw, ch, 6);
+    cr.fill();
+    const left = x + 6;
+    const right = x + cw - 6;
+    switch (kind) {
+        .hover_list => for (0..4) |i| {
+            const ry = y + 8 + @as(f64, @floatFromInt(i)) * 10.5;
+            rgb(cr, line, 0.5);
+            draw.roundRect(cr, left, ry, 7, 5, 1.5);
+            cr.fill();
+            rgb(cr, line, 0.22);
+            draw.roundRect(cr, left + 10, ry + 1, cw * @as(f64, if (i % 2 == 0) 0.42 else 0.3), 3, 1.5);
+            cr.fill();
+            if (i == 0 or i == 3) {
+                rgb(cr, if (i == 0) working else blocked, 1);
+                cr.arc(right - 2, ry + 2.5, 2, 0, 2 * std.math.pi);
+                cr.fill();
+            }
+        },
+        .hover_map => {
+            const top = y + 6;
+            const mh = ch - 12;
+            const mw = right - left;
+            const boxes = [_][4]f64{
+                .{ left, top, mw * 0.5 - 1, mh },
+                .{ left + mw * 0.5 + 1, top, mw * 0.5 - 1, mh * 0.5 - 1 },
+                .{ left + mw * 0.5 + 1, top + mh * 0.5 + 1, mw * 0.25 - 1, mh * 0.5 - 1 },
+                .{ left + mw * 0.75 + 1, top + mh * 0.5 + 1, mw * 0.25 - 1, mh * 0.5 - 1 },
+            };
+            for (boxes, 0..) |b, i| {
+                rgb(cr, line, 0.1);
+                draw.roundRect(cr, b[0], b[1], b[2], b[3], 2.5);
+                cr.fill();
+                if (i == 0 or i == 3) rgb(cr, if (i == 0) working else blocked, 1) else rgb(cr, line, 0.25);
+                cr.setLineWidth(1);
+                draw.roundRect(cr, b[0] + 0.5, b[1] + 0.5, b[2] - 1, b[3] - 1, 2);
+                cr.stroke();
+                rgb(cr, line, 0.5);
+                draw.roundRect(cr, b[0] + 3, b[1] + 3, 5, 4, 1);
+                cr.fill();
+            }
+        },
+        .hover_peek => for (0..2) |i| {
+            const ry = y + 7 + @as(f64, @floatFromInt(i)) * 21;
+            rgb(cr, line, 0.5);
+            draw.roundRect(cr, left, ry, 7, 5, 1.5);
+            cr.fill();
+            rgb(cr, line, 0.22);
+            draw.roundRect(cr, left + 10, ry + 1, cw * 0.34, 3, 1.5);
+            cr.fill();
+            rgb(cr, if (i == 0) working else blocked, 1);
+            cr.arc(right - 2, ry + 2.5, 2, 0, 2 * std.math.pi);
+            cr.fill();
+            rgb(cr, 0x000000, if (isDark()) 0.4 else 0.12);
+            draw.roundRect(cr, left, ry + 8, right - left, 10, 2);
+            cr.fill();
+            rgb(cr, line, 0.3);
+            draw.roundRect(cr, left + 3, ry + 10.5, cw * 0.5, 1.6, 0.8);
+            draw.roundRect(cr, left + 3, ry + 14, cw * 0.3, 1.6, 0.8);
+            cr.fill();
+        },
+        .hover_timeline => {
+            rgb(cr, line, 0.25);
+            cr.setLineWidth(1);
+            cr.moveTo(left + 2.5, y + 9);
+            cr.lineTo(left + 2.5, y + ch - 9);
+            cr.stroke();
+            for (0..3) |i| {
+                const ry = y + 9 + @as(f64, @floatFromInt(i)) * 14;
+                if (i == 2) rgb(cr, line, 0.45) else rgb(cr, if (i == 0) blocked else working, 1);
+                cr.arc(left + 2.5, ry, 2.4, 0, 2 * std.math.pi);
+                cr.fill();
+                rgb(cr, line, 0.5);
+                draw.roundRect(cr, left + 9, ry - 2.5, 7, 5, 1.5);
+                cr.fill();
+                rgb(cr, line, 0.22);
+                draw.roundRect(cr, left + 19, ry - 1.5, cw * 0.3, 3, 1.5);
+                draw.roundRect(cr, right - 9, ry - 1.5, 9, 3, 1.5);
+                cr.fill();
+            }
+        },
+        else => {},
     }
 }
 
@@ -177,6 +283,82 @@ fn window(cr: *cairo.Context, x: f64, y: f64, w: f64, h: f64, paper: u32, line: 
 }
 
 // Samples.
+
+/// How program icons looked when the Settings window opened, for the sample's "Before".
+pub var icons_before: ?programs.Style = null;
+
+/// Program icons before and after: as they looked when the Settings window opened on the left,
+/// as the settings have them now on the right.
+pub fn iconSample() *gtk.Widget {
+    const area = gtk.DrawingArea.new();
+    area.setContentHeight(96);
+    area.as(gtk.Widget).setHexpand(1);
+    area.setDrawFunc(&drawIconSample, null, null);
+    return area.as(gtk.Widget);
+}
+
+fn drawIconSample(area: *gtk.DrawingArea, cr: *cairo.Context, wi: c_int, hi: c_int, _: ?*anyopaque) callconv(.c) void {
+    const w: f64 = @floatFromInt(wi);
+    const h: f64 = @floatFromInt(hi);
+    const widget = area.as(gtk.Widget);
+    var ink: gdk.RGBA = undefined;
+    widget.getColor(&ink);
+    const ink_rgb = draw.rgb(ink);
+    const dark = ink.f_red + ink.f_green + ink.f_blue > 1.5;
+    const neutral: u32 = if (dark) 0x3a3a3c else 0xdedee2;
+
+    // A panel a shade off the window, with a line down the middle between the two.
+    cr.setSourceRgba(ink.f_red, ink.f_green, ink.f_blue, 0.05);
+    draw.roundRect(cr, 0.5, 0.5, w - 1, h - 1, 10);
+    cr.fillPreserve();
+    cr.setSourceRgba(ink.f_red, ink.f_green, ink.f_blue, 0.14);
+    cr.setLineWidth(1);
+    cr.stroke();
+    cr.moveTo(@round(w / 2) + 0.5, 12);
+    cr.lineTo(@round(w / 2) + 0.5, h - 12);
+    cr.stroke();
+
+    // Three windows as the sidebar would show them: four panes, two, and one.
+    const brand = settings.current.brand_icons;
+    const names = [_][]const []const u8{ &.{ "claude", "nvim", "python", "node" }, &.{ "zsh", "fish" }, &.{"python"} };
+    const size: f64 = 16;
+    const zoom: f64 = 2;
+    const now = programs.Style.chosen();
+    const captions = [_][:0]const u8{ "Before", "After" };
+    const styles = [_]programs.Style{ icons_before orelse now, now };
+    for (captions, styles, 0..) |caption, style, side| {
+        const tile_w = if (style.tiles) @round(size * style.aspect) else size;
+        const slot = tile_w + (if (style.tiles) @as(f64, @floatFromInt(style.behind)) * programs.stackStep(size) else 0) + 8;
+        const row_w = (slot * names.len - 8) * zoom;
+        const left = w / 2 * @as(f64, @floatFromInt(side));
+        const x0 = left + @max(16, (w / 2 - row_w) / 2);
+        const layout = widget.createPangoLayout(caption.ptr);
+        defer layout.as(@import("gobject").Object).unref();
+        cr.setSourceRgba(ink.f_red, ink.f_green, ink.f_blue, 0.6);
+        cr.moveTo(x0, 12);
+        pangocairo.showLayout(cr, layout);
+        // The icons on a layer of their own, so the gaps cut between stacked tiles show the
+        // panel rather than a hole in it.
+        cr.save();
+        cr.translate(x0, 44);
+        cr.scale(zoom, zoom);
+        cr.pushGroup();
+        for (names, 0..) |panes, i| {
+            var icons: [1 + programs.max_behind]?*const @import("../icons/program_icons.zig").Icon = undefined;
+            for (panes, 0..) |name, k| icons[k] = if (brand) programs.iconFor(null, name) else null;
+            const x = slot * @as(f64, @floatFromInt(i));
+            if (style.tiles) {
+                _ = programs.drawStack(cr, icons[0..@min(panes.len, 1 + style.behind)], x, 0, tile_w, size, dark, neutral, ink_rgb, style.finish);
+            } else {
+                const glyph = size * programs.bare_share;
+                programs.drawGlyph(cr, icons[0], x + (size - glyph) / 2, (size - glyph) / 2, glyph, ink_rgb);
+            }
+        }
+        cr.popGroupToSource();
+        cr.paint();
+        cr.restore();
+    }
+}
 
 /// A sample of the terminal, drawn with its font and colors.
 pub fn sample(kind: Sample) *gtk.Widget {

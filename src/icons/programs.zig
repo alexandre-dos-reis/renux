@@ -6,6 +6,7 @@ const cairo = @import("cairo");
 const rsvg = @import("rsvg");
 const table = @import("program_icons.zig");
 const draw = @import("../util/draw.zig");
+const settings = @import("../settings/settings.zig");
 
 const gpa = std.heap.c_allocator;
 
@@ -122,18 +123,172 @@ const luma = draw.luma;
 const setColor = draw.setColor;
 const roundRect = draw.roundRect;
 
-/// Draws a rounded tile of `size` at (x, y): the brand color with the logo, or a neutral tile
-/// with a prompt when nothing matches. `neutral` and `ink` are the theme's tile and text colors.
-pub fn drawTile(cr: *cairo.Context, icon: ?*const table.Icon, x: f64, y: f64, size: f64, canvas_dark: bool, neutral: u32, ink: u32) void {
-    // A near-black or near-white logo would vanish against the canvas, so it gets a neutral tile.
-    const brand: ?u32 = if (icon) |i| blk: {
-        const l = luma(i.color);
-        break :blk if ((canvas_dark and l > 0.04) or (!canvas_dark and l < 0.85)) i.color else null;
-    } else null;
-    const tile = brand orelse neutral;
-    setColor(cr, tile);
-    roundRect(cr, x, y, size, size, size * 0.28);
+/// How much wider than tall a program's tile is: Rex's shape, or a square, as Settings has it.
+pub fn tileAspect() f64 {
+    return Style.chosen().aspect;
+}
+
+/// How program icons look, all of it that Settings decides: whether a logo has a tile behind
+/// it at all, the tile's shape, and its finish.
+pub const Style = struct {
+    tiles: bool,
+    aspect: f64,
+    finish: Finish,
+    /// How many tiles show behind a window's.
+    behind: usize,
+
+    pub fn chosen() Style {
+        const c = &settings.current;
+        return .{
+            .tiles = c.icon_backgrounds,
+            .aspect = switch (c.icon_shape) {
+                .wide => 1.3,
+                .square => 1,
+            },
+            .finish = .chosen(),
+            .behind = @intFromFloat(std.math.clamp(@round(c.icon_stack), 0, max_behind)),
+        };
+    }
+};
+
+/// How large a logo without a tile is, as a share of the tile it stands in for.
+pub const bare_share = 0.9;
+
+/// A tile's finish, like Rex's: lighter at the top and darker at the bottom by `fade`, a sheen
+/// of opacity `sheen` over its top half, and a bright line of opacity `rim` along its top edge
+/// with a dark one, fainter, along its bottom. All zero is one flat color.
+pub const Finish = struct {
+    fade: f64 = 0,
+    sheen: f64 = 0,
+    rim: f64 = 0,
+
+    pub const plain: Finish = .{};
+
+    /// The finish picked in Settings.
+    pub fn chosen() Finish {
+        const c = &settings.current;
+        return .{ .fade = c.icon_gradient, .sheen = c.icon_gloss, .rim = c.icon_rim };
+    }
+};
+
+/// The color of a program's tile: its brand's, or `neutral` with no brand or with one that
+/// would vanish against the canvas, as a near-black or near-white one does.
+pub fn tileColor(icon: ?*const table.Icon, canvas_dark: bool, neutral: u32) u32 {
+    return brandColor(icon, canvas_dark) orelse neutral;
+}
+
+fn brandColor(icon: ?*const table.Icon, canvas_dark: bool) ?u32 {
+    const i = icon orelse return null;
+    const l = luma(i.color);
+    return if ((canvas_dark and l > 0.04) or (!canvas_dark and l < 0.85)) i.color else null;
+}
+
+/// Fills a tile's shape in `color` with a finish: for a program's own tile, and for the tiles
+/// stacked behind a window's.
+pub fn drawCard(cr: *cairo.Context, x: f64, y: f64, w: f64, h: f64, r: f64, color: u32, finish: Finish) void {
+    const c = draw.channels(color);
+    if (finish.fade > 0) {
+        const f = finish.fade;
+        const body = cairo.Pattern.linearCreate(0, y, 0, y + h);
+        defer body.destroy();
+        body.gradientAddColorStopRgb(0, c[0] + (1 - c[0]) * f, c[1] + (1 - c[1]) * f, c[2] + (1 - c[2]) * f);
+        body.gradientAddColorStopRgb(1, c[0] * (1 - f), c[1] * (1 - f), c[2] * (1 - f));
+        cr.setSource(body);
+    } else setColor(cr, color);
+    roundRect(cr, x, y, w, h, r);
     cr.fill();
+
+    // The sheen: the lower half of a wide ellipse centred on the top edge, fading downward.
+    if (finish.sheen > 0) {
+        const reach = h * 0.52;
+        const gloss = cairo.Pattern.linearCreate(0, y - reach, 0, y + reach);
+        defer gloss.destroy();
+        gloss.gradientAddColorStopRgba(0, 1, 1, 1, finish.sheen);
+        gloss.gradientAddColorStopRgba(1, 1, 1, 1, finish.sheen / 4);
+        cr.save();
+        roundRect(cr, x, y, w, h, r);
+        cr.clip();
+        // The ellipse is a circle drawn stretched; the stretch is undone before filling, so
+        // the fade keeps to the tile's own measure.
+        cr.save();
+        cr.translate(x + w / 2, y);
+        cr.scale(w * 0.8, reach);
+        cr.arc(0, 0, 1, 0, 2 * std.math.pi);
+        cr.restore();
+        cr.setSource(gloss);
+        cr.fill();
+        cr.restore();
+    }
+
+    // The rim, a line one pixel wide just inside the edge.
+    if (finish.rim > 0) {
+        const edge = cairo.Pattern.linearCreate(0, y + 0.5, 0, y + h - 0.5);
+        defer edge.destroy();
+        edge.gradientAddColorStopRgba(0, 1, 1, 1, finish.rim);
+        edge.gradientAddColorStopRgba(0.45, 1, 1, 1, 0);
+        edge.gradientAddColorStopRgba(0.6, 0, 0, 0, 0);
+        edge.gradientAddColorStopRgba(1, 0, 0, 0, finish.rim / 1.6);
+        cr.setSource(edge);
+        cr.setLineWidth(1);
+        roundRect(cr, x + 0.5, y + 0.5, w - 1, h - 1, r - 0.5);
+        cr.stroke();
+    }
+}
+
+/// The most tiles that can show behind a window's, of which Settings picks how many do, and
+/// how far each stands out to its right.
+pub const max_behind = 3;
+
+pub fn stackStep(size: f64) f64 {
+    return @max(3, @round(size * 0.25));
+}
+
+/// A window's tile at (x, y): the tile of `icons[0]`, `width` by `size`, with the tiles of up to
+/// `icons.len - 1` more stacked behind it like Rex's, an edge of each showing at the right in its
+/// program's color. A gap cut around each tile in front keeps two of one color apart: it shows
+/// whatever was drawn under the stack's own layer. Returns how many are behind.
+pub fn drawStack(cr: *cairo.Context, icons: []const ?*const table.Icon, x: f64, y: f64, width: f64, size: f64, canvas_dark: bool, neutral: u32, ink: u32, finish: Finish) usize {
+    if (icons.len == 0) return 0;
+    const n = @min(icons.len - 1, max_behind);
+    const step = stackStep(size);
+    const r = size * 0.28;
+    // The furthest first.
+    var k = n;
+    while (k > 0) : (k -= 1) {
+        const depth: f64 = @floatFromInt(k);
+        cutAround(cr, x + depth * step, y + depth, width, size - 2 * depth, r);
+        drawCard(cr, x + depth * step, y + depth, width, size - 2 * depth, r, tileColor(icons[k], canvas_dark, neutral), finish);
+    }
+    if (n > 0) cutAround(cr, x, y, width, size, r);
+    drawTileFinished(cr, icons[0], x, y, width, size, canvas_dark, neutral, ink, finish);
+    return n;
+}
+
+/// Clears a rounded rectangle one pixel larger all round than the tile about to be drawn there.
+fn cutAround(cr: *cairo.Context, x: f64, y: f64, w: f64, h: f64, r: f64) void {
+    cr.setOperator(.clear);
+    roundRect(cr, x - 1, y - 1, w + 2, h + 2, r + 1);
+    cr.fill();
+    cr.setOperator(.over);
+}
+
+/// Draws a rounded square tile of `size` at (x, y): the brand color with the logo, or a neutral
+/// tile with a prompt when nothing matches. `neutral` and `ink` are the theme's tile and text
+/// colors.
+pub fn drawTile(cr: *cairo.Context, icon: ?*const table.Icon, x: f64, y: f64, size: f64, canvas_dark: bool, neutral: u32, ink: u32) void {
+    drawTileWide(cr, icon, x, y, size, size, canvas_dark, neutral, ink);
+}
+
+/// The same tile `width` wide and `size` tall, its logo in the middle, with the finish picked
+/// in Settings.
+pub fn drawTileWide(cr: *cairo.Context, icon: ?*const table.Icon, x0: f64, y: f64, width: f64, size: f64, canvas_dark: bool, neutral: u32, ink: u32) void {
+    drawTileFinished(cr, icon, x0, y, width, size, canvas_dark, neutral, ink, .chosen());
+}
+
+fn drawTileFinished(cr: *cairo.Context, icon: ?*const table.Icon, x0: f64, y: f64, width: f64, size: f64, canvas_dark: bool, neutral: u32, ink: u32, finish: Finish) void {
+    const brand = brandColor(icon, canvas_dark);
+    drawCard(cr, x0, y, width, size, size * 0.28, brand orelse neutral, finish);
+    const x = x0 + (width - size) / 2;
     const glyph = size * 0.64;
     const gx = x + (size - glyph) / 2;
     const gy = y + (size - glyph) / 2;
@@ -145,9 +300,27 @@ pub fn drawTile(cr: *cairo.Context, icon: ?*const table.Icon, x: f64, y: f64, si
             return;
         }
     }
-    // A prompt, for programs without a logo.
+    drawPrompt(cr, gx, gy, glyph, ink);
+}
+
+/// Draws a program's logo alone, in `ink`, in the square of `size` at (x, y): no tile behind
+/// it. A program without a logo shows a prompt.
+pub fn drawGlyph(cr: *cairo.Context, icon: ?*const table.Icon, x: f64, y: f64, size: f64, ink: u32) void {
+    const h = (if (icon) |i| handleFor(i, false) else null) orelse return drawPrompt(cr, x, y, size, ink);
+    // The logo is a stencil for the ink, whatever color it was drawn in.
+    cr.pushGroup();
+    const viewport: rsvg.Rectangle = .{ .f_x = x, .f_y = y, .f_width = size, .f_height = size };
+    _ = h.renderDocument(cr, &viewport, null);
+    const stencil = cr.popGroup();
+    defer stencil.destroy();
     setColor(cr, ink);
-    cr.setLineWidth(size / 11);
+    cr.mask(stencil);
+}
+
+/// A prompt, for programs without a logo, in the square of `glyph` at (gx, gy).
+fn drawPrompt(cr: *cairo.Context, gx: f64, gy: f64, glyph: f64, ink: u32) void {
+    setColor(cr, ink);
+    cr.setLineWidth(glyph / 7);
     cr.setLineCap(.round);
     cr.setLineJoin(.round);
     cr.moveTo(gx + glyph * 0.12, gy + glyph * 0.25);

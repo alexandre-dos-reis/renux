@@ -43,23 +43,39 @@ const css =
     \\.close-session-confirmation button:focus { outline: 2px solid @window_fg_color; outline-offset: -3px; }
     \\.carry-ghost { background-color: mix(@view_bg_color, @window_fg_color, 0.1); border: 1.5px solid alpha(@accent_bg_color, 0.9); border-radius: 10px; box-shadow: 0 5px 18px alpha(black, 0.35); }
     \\.font-preview { padding: 12px 14px; }
-    \\.hover-card > contents { padding: 12px 14px; border-radius: 13px; min-width: 250px; }
+    \\.hover-card > contents { padding: 8px; border-radius: 13px; min-width: 250px; }
+    \\.hover-heading { margin: 3px 7px 3px 7px; }
     \\.hover-title { font-weight: 700; }
     \\.hover-name { font-weight: 500; }
     \\.hover-dim { color: @renux_secondary; font-size: 0.9em; }
-    \\.hover-chip { font-size: 0.8em; font-weight: 600; padding: 1px 8px; border-radius: 7px; background-color: alpha(@window_fg_color, 0.1); color: @renux_secondary; }
-    \\.hover-chip.blocked { color: @warning_color; }
-    \\.hover-chip.failed { color: @error_color; }
+    \\.hover-count { color: @renux_secondary; font-size: 0.85em; }
+    \\.hover-note { margin: 2px 7px 3px 7px; }
+    \\.hover-pane { padding: 4px 7px; min-height: 0; border-radius: 8px; font-weight: normal; }
+    \\.hover-pane:hover { background-color: alpha(@window_fg_color, 0.08); }
+    \\.hover-pane.timeline { padding-top: 0; padding-bottom: 0; }
+    \\.hover-step { margin: 5px 0; }
+    \\.hover-status { font-size: 0.85em; font-weight: 600; color: @renux_secondary; }
+    \\.hover-status.working { color: #5aa9ff; }
+    \\.hover-status.blocked { color: #ffa424; }
+    \\.hover-status.done { color: #4cc76a; }
+    \\.hover-status.failed { color: #ff5a52; }
+    \\.hover-screen { font-family: monospace; font-size: 0.82em; padding: 4px 8px; border-radius: 6px; background-color: alpha(black, 0.28); color: alpha(@window_fg_color, 0.82); }
+    \\.hover-map { margin: 2px 5px; }
     \\.settings-plain-row { padding: 0; }
     \\.settings-cards { padding: 12px 12px 10px 12px; }
+    \\.theme-grid { padding: 10px; }
+    \\.theme-grid > flowboxchild { padding: 0; }
     \\.settings-cards-title { font-size: 0.9em; color: @renux_secondary; margin-left: 4px; }
     \\.pick-card { padding: 5px 5px 7px 5px; border-radius: 13px; font-weight: 400; color: @renux_secondary; transition: box-shadow 140ms ease-out, background-color 140ms ease-out; }
     \\.pick-card:checked { background-color: alpha(@accent_bg_color, 0.12); box-shadow: inset 0 0 0 2px @accent_bg_color; color: @window_fg_color; font-weight: 700; }
     \\.settings-sample-row { padding: 12px; }
+    \\.host-icon-card { padding: 8px 4px 6px 4px; font-size: 0.85em; }
     \\.board { background-color: @renux_shell; padding: 14px 14px 12px 14px; }
+    \\.group-foot { margin-bottom: 28px; margin-right: 28px; opacity: 0; transform: translateY(16px); transition: opacity 180ms ease-in, transform 180ms ease-in; }
+    \\.group-foot.shown { opacity: 1; transform: none; transition: opacity 200ms ease-out, transform 240ms cubic-bezier(0.33, 1, 0.68, 1); }
+    \\window.renux.bare .group-foot { margin-bottom: 16px; margin-right: 16px; }
     \\.panes.under-board { opacity: 0; transition: opacity 200ms ease-in; }
     \\.panes.under-board.at-once { transition: none; }
-    \\.board-title { font-weight: 700; font-size: 1.15em; margin-left: 4px; }
     \\.board-column { background-color: @view_bg_color; border-radius: 11px; border: 1px solid @renux_stroke_subtle; padding: 10px 8px 8px 8px; }
     \\.board-column-head { padding: 0 6px 2px 4px; }
     \\.board-column-title { font-weight: 700; }
@@ -74,7 +90,6 @@ const css =
     \\.eye-dot.failed { background-color: #ef4444; }
     \\.board-session { font-size: 0.82em; font-weight: 600; color: @renux_secondary; margin: 6px 0 -2px 6px; }
     \\.board-session:first-child { margin-top: 0; }
-    \\.board-grouping button { min-height: 26px; padding: 0 12px; font-size: 0.88em; }
     \\.board-empty { color: @renux_secondary; font-size: 0.9em; margin-top: 18px; }
     \\.board-card { background-color: mix(@view_bg_color, @window_fg_color, 0.05); border-radius: 10px; padding: 10px 12px; font-weight: 400; box-shadow: inset 0 0 0 1px @renux_stroke_subtle, 0 1px 4px alpha(black, 0.12); transition: background-color 140ms ease-out, box-shadow 140ms ease-out; }
     \\.board-card:hover { background-color: mix(@view_bg_color, @window_fg_color, 0.09); box-shadow: inset 0 0 0 1px alpha(@window_fg_color, 0.22), 0 3px 10px alpha(black, 0.2); }
@@ -131,12 +146,19 @@ const css =
     \\row:hover .row-more, row:selected .row-more { opacity: 0.6; }
     \\.session-heading { font-size: 0.82em; color: @renux_secondary; }
     \\.renux-sidebar list > row.session-row { min-height: 22px; margin-top: 8px; padding: 0 2px 0 8px; background: none; }
-    \\.renux-sidebar list > row.host-row { min-height: 22px; margin-top: 12px; padding: 0 8px; background: none; }
+    \\.renux-sidebar list > row.host-row { min-height: 22px; margin-top: 12px; padding: 0 2px 0 8px; background: none; }
     \\.renux-sidebar list > row.host-row:first-child { margin-top: 4px; }
     \\.host-heading { font-weight: 700; font-size: 0.88em; }
     \\.session-tool { opacity: 0; min-width: 22px; min-height: 22px; }
-    \\row.session-row:hover .session-tool, .session-tool.folded { opacity: 0.6; }
-    \\row.session-row .session-tool:hover { opacity: 1; }
+    \\row.session-row:hover .session-tool, row.host-row:hover .session-tool, .session-tool.folded { opacity: 0.6; }
+    \\row.session-row .session-tool:hover, row.host-row .session-tool:hover { opacity: 1; }
+    \\.session-tool { transition: opacity 140ms ease-out; }
+    \\@keyframes row-in { from { opacity: 0; } }
+    \\@keyframes row-out { to { opacity: 0; } }
+    \\.renux-sidebar list > row.arriving { animation: row-in 120ms ease-out both; }
+    \\.renux-sidebar list > row.leaving { animation: row-out 70ms ease-in both; }
+    \\.renux-sidebar list > row.opening { animation: rows-open 260ms cubic-bezier(0.33, 1, 0.68, 1) both; }
+    \\.renux-sidebar list > row.closing { animation: rows-close 260ms cubic-bezier(0.33, 1, 0.68, 1) both; }
     \\.sidebar-handle { background: none; }
     \\.sidebar-handle:hover { background-image: linear-gradient(to right, transparent 3px, alpha(@accent_bg_color, 0.6) 3px, alpha(@accent_bg_color, 0.6) 5px, transparent 5px); }
     \\.sidebar-footer { padding: 8px 12px 12px 12px; }
@@ -262,6 +284,8 @@ const css =
     \\window.renux.bare.sidebar-end .renux-sidebar { margin-right: 0; margin-left: 8px; }
     \\window.renux.bare.tight .renux-sidebar { border-radius: 0; border: none; margin-right: 1px; }
     \\window.renux.bare.tight.sidebar-end .renux-sidebar { margin-right: 0; margin-left: 1px; }
+    \\window.renux.bare .board { background: none; padding: 0; }
+    \\window.renux.bare .board-column { box-shadow: 0 0 8px alpha(black, 0.16); }
     \\window.renux.bare .overview-name { background-color: @popover_bg_color; border-radius: 99px; padding: 2px 10px; text-shadow: none; box-shadow: 0 1px 6px alpha(black, 0.25); }
     \\window.renux.bare .overview-session { background-color: @window_fg_color; color: @popover_bg_color; }
     \\window.renux.bare .overview-group { background: none; box-shadow: none; }
@@ -290,6 +314,9 @@ const RowPlan = struct {
 /// What a sidebar row or a tab shows now, to update it in place.
 const RowMark = struct {
     key: u64,
+    /// What the row is about, whatever it looks like: a session folded and open is one thing.
+    /// A row whose `ident` wasn't in the sidebar before is new, and slides in.
+    ident: u64 = 0,
     label: ?*gtk.Label = null,
     line: ?*gtk.Box = null,
     tile: ?*gtk.Widget = null,
@@ -368,6 +395,10 @@ pub const App = struct {
     /// The sessions being reordered, top to bottom, and their host.
     drag_host: ?HostRef = null,
     drag_ids: std.ArrayList([]u8) = .empty,
+    /// The session whose window is being dragged.
+    drag_session: ?[]u8 = null,
+    /// The hosts shown in the sidebar when one was last taken hold of by its heading, in order.
+    drag_hosts: std.ArrayList(HostRef) = .empty,
     split: *adw.OverlaySplitView = undefined,
     card: *gtk.Widget = undefined,
     /// The window's see-through background, one even layer under everything, panes included.
@@ -413,6 +444,8 @@ pub const App = struct {
     board: *@import("../ui/board.zig").Board = undefined,
     /// Every tab at once, small, over the panes while it is open.
     overview: *@import("../ui/overview.zig").Overview = undefined,
+    /// The buttons that group the board's cards and the overview's tabs, one pair for both.
+    group_foot: ?*@import("../ui/group_foot.zig").GroupFoot = null,
     board_button: *gtk.ToggleButton = undefined,
     overview_button: *gtk.Widget = undefined,
     eye_button: *gtk.ToggleButton = undefined,
@@ -448,6 +481,12 @@ pub const App = struct {
     corner_for: u64 = 0,
     /// Sessions whose windows are folded away in the sidebar.
     collapsed: std.StringHashMapUnmanaged(void) = .empty,
+    /// Hosts whose sessions are folded away in the sidebar, by their page.
+    folded_hosts: std.StringHashMapUnmanaged(void) = .empty,
+    /// The session or host whose rows are sliding shut, to be folded for real once they have.
+    folding: ?[]u8 = null,
+    folding_host: bool = false,
+    fold_timer: c_uint = 0,
     /// The window the person is looking at, which may differ from the session's active one.
     session_id: ?[]u8 = null,
     window_id: ?[]u8 = null,
@@ -541,6 +580,7 @@ pub const App = struct {
         // Sidebar: window controls and a menu on top, sessions and their windows, then a footer.
         a.sidebar = gtk.ListBox.new();
         a.sidebar.as(gtk.Widget).addCssClass("navigation-sidebar");
+        @import("../ui/hovercard.zig").go = .{ .ctx = a, .f = &hoverGo };
         _ = gtk.ListBox.signals.row_activated.connect(a.sidebar, *App, &rowActivated, a, .{});
         const scroller = gtk.ScrolledWindow.new();
         scroller.setPolicy(.never, .external);
@@ -690,6 +730,9 @@ pub const App = struct {
         body.addOverlay(a.board.widget());
         a.overview = @import("../ui/overview.zig").Overview.create(a);
         body.addOverlay(a.overview.widget());
+        const foot = @import("../ui/group_foot.zig").GroupFoot.create(a);
+        a.group_foot = foot;
+        body.addOverlay(foot.widget());
         body.as(gtk.Widget).setVexpand(1);
         card.append(body.as(gtk.Widget));
         a.card = card.as(gtk.Widget);
@@ -922,11 +965,17 @@ pub const App = struct {
             a.applyLook();
             a.setTight(settings.current.tight);
             a.redrawAll();
+            a.iconsChanged();
         } else if (std.mem.startsWith(u8, effectiveTheme(), "file:")) {
             // The settings are the same, but the theme file in use may be what changed.
             a.themeChanged();
         }
         return 0;
+    }
+
+    /// The board or the overview opened or closed: the buttons at their foot follow.
+    pub fn footChanged(a: *App) void {
+        if (a.group_foot) |f| f.update();
     }
 
     fn toggleBoard(a: *App) void {
@@ -1261,8 +1310,7 @@ pub const App = struct {
         if (a.corner_tick == 0) a.corner_tick = a.window.as(gtk.Widget).addTickCallback(&cornerTick, a, null);
     }
 
-    /// Tabs above the panes start after the window's corner when it covers them, and so does
-    /// the agent board's heading when there are no tabs above it.
+    /// Tabs above the panes start after the window's corner when it covers them.
     fn tabsRoom(a: *App) void {
         const strip = a.tab_strip.as(gtk.Widget);
         // Measured from the card the strip sits in, never from the strip itself: its own
@@ -1280,7 +1328,6 @@ pub const App = struct {
         const tabs_above = strip.getVisible() != 0;
         const want: c_int = if (tabs_above) room else 0;
         if (strip.getMarginStart() != want) strip.setMarginStart(want);
-        a.board.setInset(if (tabs_above) 0 else room);
     }
 
     /// Where the corner's buttons end, in window coordinates.
@@ -1407,6 +1454,24 @@ pub const App = struct {
             a.theme_for = null;
             a.applyTheme();
         }
+    }
+
+    /// A saved host was renamed or given another icon in Settings: everything that shows its
+    /// name or icon follows.
+    pub fn hostEdited(a: *App, url: []const u8) void {
+        const clean = std.mem.trimEnd(u8, url, "/");
+        for (a.hosts.items) |h| {
+            if (!std.mem.eql(u8, h.server.url, clean)) continue;
+            for (settings.current.hosts.items) |saved| if (std.mem.eql(u8, saved.url, clean)) {
+                if (!std.mem.eql(u8, saved.label, h.label)) if (gpa.dupe(u8, saved.label)) |copy| {
+                    gpa.free(h.label);
+                    h.label = copy;
+                } else |_| {};
+            };
+        }
+        a.rebuildSidebar();
+        a.overview.changed();
+        a.board.changed();
     }
 
     pub fn removeHost(a: *App, h: *Host) void {
@@ -1613,6 +1678,8 @@ pub const App = struct {
         termview.theme_bg = (@as(u32, @intFromFloat(@round(cv.r * 255))) << 16) | (@as(u32, @intFromFloat(@round(cv.g * 255))) << 8) | @as(u32, @intFromFloat(@round(cv.b * 255)));
         const ac = palette.accent;
         termview.cursor_accent = (@as(u32, @intFromFloat(@round(ac.r * 255))) << 16) | (@as(u32, @intFromFloat(@round(ac.g * 255))) << 8) | @as(u32, @intFromFloat(@round(ac.b * 255)));
+        const st = palette.stroke_subtle;
+        termview.card_stroke = (@as(u32, @intFromFloat(@round(st.r * 255))) << 16) | (@as(u32, @intFromFloat(@round(st.g * 255))) << 8) | @as(u32, @intFromFloat(@round(st.b * 255)));
         const ok = palette.success;
         termview.theme_green = (@as(u32, @intFromFloat(@round(ok.r * 255))) << 16) | (@as(u32, @intFromFloat(@round(ok.g * 255))) << 8) | @as(u32, @intFromFloat(@round(ok.b * 255)));
         a.redrawAll();
@@ -1940,7 +2007,11 @@ pub const App = struct {
         const above = settings.current.tab_position == .above;
         for (a.hosts.items) |h| {
             if (a.filter) |f| if (f != h) continue;
-            if (several) plan.append(gpa, .{ .kind = .host, .host = h, .key = hashParts(&.{ "host", h.page }) }) catch return;
+            if (several) {
+                const folded = a.folded_hosts.contains(h.page);
+                plan.append(gpa, .{ .kind = .host, .host = h, .collapsed = folded, .key = a.hostKey(h) }) catch return;
+                if (folded) continue;
+            }
             const s = h.server;
             for (s.sessions.items) |*session| {
                 const collapsed = a.collapsed.contains(session.id);
@@ -1971,7 +2042,11 @@ pub const App = struct {
         const several = a.hosts.items.len > 1 and a.filter == null;
         for (a.hosts.items) |h| {
             if (a.filter) |f| if (f != h) continue;
-            if (several) plan.append(gpa, .{ .kind = .host, .host = h, .key = hashParts(&.{ "host", h.page }) }) catch return;
+            if (several) {
+                const folded = a.folded_hosts.contains(h.page);
+                plan.append(gpa, .{ .kind = .host, .host = h, .collapsed = folded, .key = a.hostKey(h) }) catch return;
+                if (folded) continue;
+            }
             const s = h.server;
             for (s.sessions.items) |*session| {
                 const v = s.sessionView(session.id) orelse continue;
@@ -2069,13 +2144,140 @@ pub const App = struct {
                 if (row.block_id.len > 0) gpa.free(row.block_id);
             };
             a.rows.clearRetainingCapacity();
+            var before: std.AutoHashMapUnmanaged(u64, void) = .empty;
+            defer before.deinit(gpa);
+            for (a.row_marks.items) |mark| before.put(gpa, mark.ident, {}) catch {};
             a.row_marks.clearRetainingCapacity();
-            for (plan.items) |want| a.buildRow(want);
+            for (plan.items) |want| {
+                const n = a.row_marks.items.len;
+                a.buildRow(want);
+                if (a.row_marks.items.len > n) a.row_marks.items[n].ident = identOf(want);
+            }
+            a.slideIn(plan.items, &before);
         }
         a.selectSidebarRow();
     }
 
+    fn identOf(want: RowPlan) u64 {
+        return switch (want.kind) {
+            .session => hashParts(&.{ "session", want.host.page, want.session.?.id }),
+            .host => hashParts(&.{ "host", want.host.page }),
+            else => want.key,
+        };
+    }
+
+    /// Window rows that weren't in the sidebar before it was built again are let in gently: a
+    /// new window's, or those of a session that was unfolded. Every row under them starts over
+    /// them and slides down to its place as one block, and each new row fades in as the block
+    /// uncovers it. Only places move, never sizes, so nothing is laid out again on the way.
+    /// Not when the sidebar was empty or most of it is new, as when a host connects: only a
+    /// change small enough to follow.
+    fn slideIn(a: *App, plan: []const RowPlan, before: *const std.AutoHashMapUnmanaged(u64, void)) void {
+        if (before.count() == 0 or plan.len != a.row_marks.items.len or !animated()) return;
+        var first: ?usize = null;
+        var last: usize = 0;
+        var fresh: usize = 0;
+        for (plan, a.row_marks.items, 0..) |want, mark, i| {
+            if (!arrives(want.kind) or before.contains(mark.ident)) continue;
+            if (first == null) first = i;
+            last = i;
+            fresh += 1;
+        }
+        const from = first orelse return;
+        if (fresh > max_fold) return;
+        // New rows in several places just fade in; one run of them opens like a drawer.
+        const together = last + 1 - from == fresh;
+        // Together, the new rows' own heights; apart, they only fade in and nothing slides.
+        const height = if (together) a.rowsHeight(from, last + 1) else 0;
+        setFoldMotion(@floatFromInt(height), if (together) fresh else 0, false);
+        var nth: usize = 0;
+        for (plan, a.row_marks.items, 0..) |want, mark, i| {
+            const row = (a.sidebar.getRowAtIndex(@intCast(i)) orelse continue).as(gtk.Widget);
+            if (arrives(want.kind) and !before.contains(mark.ident)) {
+                row.addCssClass("arriving");
+                if (together) row.addCssClass(stagger[nth]);
+                nth += 1;
+            } else if (together and i > last) row.addCssClass("opening");
+        }
+    }
+
+    /// How tall the sidebar's rows from `first` up to `end` are, each with the space above it:
+    /// a session's heading is taller than a window's row, and has room above it.
+    fn rowsHeight(a: *App, first: usize, end: usize) c_int {
+        var total: c_int = 0;
+        for (first..end) |i| {
+            const row = a.sidebar.getRowAtIndex(@intCast(i)) orelse continue;
+            var nat: c_int = 0;
+            row.as(gtk.Widget).measure(.vertical, -1, null, &nat, null, null);
+            total += nat;
+        }
+        return total;
+    }
+
+    /// The rows that slide in when they are new: a host's sessions come back with their windows.
+    fn arrives(kind: @FieldType(RowPlan, "kind")) bool {
+        return kind == .window or kind == .session;
+    }
+
+    /// The most rows a fold or a new window moves; past this the sidebar just changes.
+    const max_fold = 24;
+
+    const stagger = blk: {
+        var names: [max_fold][:0]const u8 = undefined;
+        for (&names, 0..) |*n, i| n.* = std.fmt.comptimePrint("stagger-{d}", .{i});
+        break :blk names;
+    };
+
+    /// Whether the desktop wants things animated at all.
+    fn animated() bool {
+        const s = gtk.Settings.getDefault() orelse return true;
+        var on: c_int = 1;
+        s.as(gobject.Object).get("gtk-enable-animations", &on, @as(?*anyopaque, null));
+        return on != 0;
+    }
+
+    var fold_css: ?*gtk.CssProvider = null;
+    const fold_ms: f64 = 260;
+
+    /// The motion of a fold `height` tall: the rows under it travel that far, and each of its
+    /// `rows` rows fades as the block of them passes it, so it reads as one edge wiping over
+    /// the rows. The block eases out as a cube, which is what the delays are worked out from.
+    fn setFoldMotion(height: f64, rows: usize, closing: bool) void {
+        const provider = fold_css orelse blk: {
+            const made = gtk.CssProvider.new();
+            gtk.StyleContext.addProviderForDisplay(gdk.Display.getDefault() orelse return, made.as(gtk.StyleProvider), gtk.STYLE_PROVIDER_PRIORITY_USER + 2);
+            fold_css = made;
+            break :blk made;
+        };
+        var text: std.ArrayList(u8) = .empty;
+        defer text.deinit(gpa);
+        text.print(gpa,
+            \\@keyframes rows-open {{ from {{ transform: translateY(-{d:.1}px); }} }}
+            \\@keyframes rows-close {{ to {{ transform: translateY(-{d:.1}px); }} }}
+            \\
+        , .{ height, height }) catch return;
+        const n: f64 = @floatFromInt(rows);
+        for (0..rows) |r| {
+            const at: f64 = @floatFromInt(r);
+            // How far the block has to have gone for its edge to reach this row: opening, the
+            // row's middle is uncovered; closing, the edge is still a row and a half away, so
+            // the row has faded by the time it is covered.
+            const gone = if (closing) @max(0, 1 - (at + 2.5) / n) else (at + 0.5) / n;
+            const delay = fold_ms * (1 - std.math.cbrt(1 - gone));
+            text.print(gpa, ".renux-sidebar list > row.{s} {{ animation-delay: {d:.0}ms; }}\n", .{ stagger[r], delay }) catch return;
+        }
+        text.append(gpa, 0) catch return;
+        provider.loadFromString(@ptrCast(text.items.ptr));
+    }
+
     /// A host's name, with how its connection is doing when it isn't connected.
+    /// A host's heading is made again when its icon changes or it folds; its name is changed
+    /// in place.
+    fn hostKey(a: *App, h: *Host) u64 {
+        const folded = a.folded_hosts.contains(h.page);
+        return hashParts(&.{ "host", h.page, @tagName(settings.iconFor(h.server.url)), if (folded) "folded" else "open" });
+    }
+
     fn hostHeading(buf: []u8, h: *Host) [:0]const u8 {
         return (switch (h.server.state) {
             .online => std.fmt.bufPrintSentinel(buf, "{s}", .{h.label}, 0),
@@ -2121,15 +2323,33 @@ pub const App = struct {
         var buf: [256]u8 = undefined;
         switch (want.kind) {
             .host => {
+                const line = gtk.Box.new(.horizontal, 6);
+                line.as(gtk.Widget).addCssClass("host-heading");
+                line.append(icons.image(icons.host(settings.iconFor(h.server.url)), 14));
                 const label = gtk.Label.new(hostHeading(&buf, h).ptr);
                 label.setXalign(0);
                 label.setEllipsize(.end);
-                label.as(gtk.Widget).addCssClass("host-heading");
+                label.as(gtk.Widget).setHexpand(1);
+                line.append(label.as(gtk.Widget));
+                // On hover, like a session's: a new session on this host, named by the server.
+                const add = icons.button(.plus, "New session here", "app.new-session-on");
+                add.as(gtk.Actionable).setActionTargetValue(glib.Variant.newString(h.page.ptr));
+                add.as(gtk.Widget).addCssClass("session-tool");
+                line.append(add.as(gtk.Widget));
+                // And like a session's windows, its sessions fold away under its heading.
+                const fold = icons.button(if (want.collapsed) .right else .down, if (want.collapsed) "Show sessions" else "Hide sessions", "app.toggle-host");
+                fold.as(gtk.Actionable).setActionTargetValue(glib.Variant.newString(h.page.ptr));
+                fold.as(gtk.Widget).addCssClass("session-tool");
+                if (want.collapsed) fold.as(gtk.Widget).addCssClass("folded");
+                line.append(fold.as(gtk.Widget));
                 const row = gtk.ListBoxRow.new();
-                row.setChild(label.as(gtk.Widget));
+                row.setChild(line.as(gtk.Widget));
                 row.setActivatable(0);
                 row.setSelectable(0);
                 row.as(gtk.Widget).addCssClass("host-row");
+                // Dragged by its heading, a host and all under it go to another place among
+                // the hosts.
+                a.dragByHeading(row.as(gtk.Widget));
                 a.sidebar.append(row.as(gtk.Widget));
                 a.rows.appendAssumeCapacity(null);
                 a.row_marks.appendAssumeCapacity(.{ .key = want.key, .label = label });
@@ -2174,12 +2394,7 @@ pub const App = struct {
                 head_row.as(gtk.Widget).addCssClass("session-row");
                 if (above) head_row.as(gtk.Widget).addCssClass("session-pick");
                 // Dragged by its heading, a session goes to another place among its host's.
-                const drag = gtk.GestureDrag.new();
-                _ = gtk.GestureDrag.signals.drag_begin.connect(drag, *App, &sessionDragBegin, a, .{});
-                _ = gtk.GestureDrag.signals.drag_update.connect(drag, *App, &sessionDragUpdate, a, .{});
-                _ = gtk.GestureDrag.signals.drag_end.connect(drag, *App, &sessionDragEnd, a, .{});
-                _ = gtk.Gesture.signals.cancel.connect(drag.as(gtk.Gesture), *App, &sessionDragCancel, a, .{});
-                head_row.as(gtk.Widget).addController(drag.as(gtk.EventController));
+                a.dragByHeading(head_row.as(gtk.Widget));
                 a.sidebar.append(head_row.as(gtk.Widget));
                 a.rows.appendAssumeCapacity(picked);
                 a.row_marks.appendAssumeCapacity(.{ .key = want.key, .label = label });
@@ -2242,6 +2457,9 @@ pub const App = struct {
                 const row = gtk.ListBoxRow.new();
                 row.setChild(line.as(gtk.Widget));
                 @import("../ui/hovercard.zig").attach(row.as(gtk.Widget), item, more, h.server, session.id, w.id);
+                // Dragged, a window goes to another place among its session's.
+                row.as(gtk.Widget).addCssClass("window-row");
+                a.dragByHeading(row.as(gtk.Widget));
                 a.sidebar.append(row.as(gtk.Widget));
                 a.rows.appendAssumeCapacity(.{ .host = h, .session_id = session_id, .window_id = window_id, .label = item, .line = line, .tile = tile });
                 a.row_marks.appendAssumeCapacity(.{ .key = want.key, .label = item, .line = line, .tile = tile, .tile_for = tileFor(w) });
@@ -2271,6 +2489,15 @@ pub const App = struct {
             a.filter_button.as(gtk.Widget).setTooltipText("Show one host or all of them");
             a.filter_button.as(gtk.Widget).removeCssClass("filtered");
         }
+    }
+
+    /// A new session on the host whose heading's plus was clicked, with a name the server
+    /// picks, shown at once.
+    fn newSessionOn(a: *App, page_name: []const u8) void {
+        for (a.hosts.items) |h| if (std.mem.eql(u8, h.page, page_name)) {
+            a.selectHost(h);
+            return h.server.createSession("");
+        };
     }
 
     fn filterAction(a: *App, page_name: []const u8) void {
@@ -2623,6 +2850,17 @@ pub const App = struct {
         return 1;
     }
 
+    /// Lets a session's or a host's heading, or a window's row, be dragged to another place in
+    /// the sidebar.
+    fn dragByHeading(a: *App, row: *gtk.Widget) void {
+        const drag = gtk.GestureDrag.new();
+        _ = gtk.GestureDrag.signals.drag_begin.connect(drag, *App, &sessionDragBegin, a, .{});
+        _ = gtk.GestureDrag.signals.drag_update.connect(drag, *App, &sessionDragUpdate, a, .{});
+        _ = gtk.GestureDrag.signals.drag_end.connect(drag, *App, &sessionDragEnd, a, .{});
+        _ = gtk.Gesture.signals.cancel.connect(drag.as(gtk.Gesture), *App, &sessionDragCancel, a, .{});
+        row.addController(drag.as(gtk.EventController));
+    }
+
     fn sessionDragBegin(_: *gtk.GestureDrag, _: f64, y: f64, a: *App) callconv(.c) void {
         a.session_grab_y = y;
         a.session_dragging = false;
@@ -2656,7 +2894,8 @@ pub const App = struct {
     }
 
     /// Lifts the session whose heading is `head` out of the sidebar, to be dragged among the
-    /// other sessions of its host. False when there is nowhere to drag it to.
+    /// other sessions of its host, or the host whose heading it is, to be dragged among the
+    /// other hosts. False when there is nowhere to drag it to.
     fn startSessionDrag(a: *App, head: *gtk.Widget) bool {
         if (reorder.busy()) return false;
         if (a.sidebar_stale) a.refreshNow();
@@ -2670,6 +2909,8 @@ pub const App = struct {
         const index = row.getIndex();
         if (index < 0 or index >= plan.items.len) return false;
         const at: usize = @intCast(index);
+        if (plan.items[at].kind == .host) return a.startHostDrag(plan.items, at, head);
+        if (plan.items[at].kind == .window) return a.startWindowDrag(plan.items, at, head);
         if (plan.items[at].kind != .session) return false;
         const h = plan.items[at].host;
         var groups: std.ArrayList(reorder.Group) = .empty;
@@ -2692,6 +2933,98 @@ pub const App = struct {
         }
         a.drag_host = .{ .host = h, .serial = h.serial };
         return reorder.begin(a.sidebar, a.sidebar_layer, a.sidebar_scroller, groups.items, dragged, head, a.session_grab_y, .{ .ctx = a, .f = &sessionDropped });
+    }
+
+    /// Lifts the window whose row is row `at`, to be dragged among the other windows of its
+    /// session.
+    fn startWindowDrag(a: *App, plan: []const RowPlan, at: usize, row: *gtk.Widget) bool {
+        const h = plan[at].host;
+        const session = plan[at].session orelse return false;
+        var groups: std.ArrayList(reorder.Group) = .empty;
+        defer groups.deinit(gpa);
+        a.clearDragIds();
+        var dragged: usize = 0;
+        for (plan, 0..) |want, i| {
+            if (want.kind != .window or want.host != h or want.session != session) continue;
+            if (i == at) dragged = groups.items.len;
+            groups.append(gpa, .{ .first = i, .count = 1 }) catch return false;
+            a.drag_ids.append(gpa, gpa.dupe(u8, want.window.?.id) catch return false) catch return false;
+        }
+        const id = gpa.dupe(u8, session.id) catch return false;
+        if (a.drag_session) |old| gpa.free(old);
+        a.drag_session = id;
+        a.drag_host = .{ .host = h, .serial = h.serial };
+        // The window's card would hang beside a row that is being carried off.
+        @import("../ui/hovercard.zig").dismiss();
+        return reorder.begin(a.sidebar, a.sidebar_layer, a.sidebar_scroller, groups.items, dragged, row, a.session_grab_y, .{ .ctx = a, .f = &windowDropped });
+    }
+
+    /// A dragged window landed: it was the `from`th of its session's windows and is to be the
+    /// `to`th. The server is asked to move it, and the sidebar follows the server.
+    fn windowDropped(ctx: *anyopaque, from: usize, to: usize) void {
+        const a: *App = @ptrCast(@alignCast(ctx));
+        const h = a.liveHost(a.drag_host orelse return) orelse return;
+        const session_id = a.drag_session orelse return;
+        const ids = a.drag_ids.items;
+        if (from >= ids.len or to >= ids.len or from == to) return;
+        const windows = (h.server.sessionView(session_id) orelse return).windows;
+        // Moved up, it goes before the window whose place it takes. Moved down, before
+        // whichever window follows the one it lands under, or to the very end.
+        var before: ?[]const u8 = null;
+        if (to < from) {
+            before = ids[to];
+        } else for (windows, 0..) |w, k| if (std.mem.eql(u8, w.id, ids[to])) {
+            var next = k + 1;
+            if (next < windows.len and std.mem.eql(u8, windows[next].id, ids[from])) next += 1;
+            if (next < windows.len) before = windows[next].id;
+            break;
+        };
+        h.server.moveWindow(session_id, ids[from], before);
+    }
+
+    /// Lifts the host whose heading is row `at`, with every row under it, to be dragged among
+    /// the other hosts the sidebar shows.
+    fn startHostDrag(a: *App, plan: []const RowPlan, at: usize, head: *gtk.Widget) bool {
+        var groups: std.ArrayList(reorder.Group) = .empty;
+        defer groups.deinit(gpa);
+        a.drag_hosts.clearRetainingCapacity();
+        var dragged: usize = 0;
+        for (plan, 0..) |want, i| {
+            if (want.kind == .host) {
+                if (i == at) dragged = groups.items.len;
+                groups.append(gpa, .{ .first = i, .count = 1 }) catch return false;
+                a.drag_hosts.append(gpa, refHost(want.host)) catch return false;
+            } else if (groups.items.len > 0) {
+                groups.items[groups.items.len - 1].count += 1;
+            }
+        }
+        return reorder.begin(a.sidebar, a.sidebar_layer, a.sidebar_scroller, groups.items, dragged, head, a.session_grab_y, .{ .ctx = a, .f = &hostDropped });
+    }
+
+    /// A dragged host landed: it was the `from`th of the hosts shown and is to be the `to`th.
+    fn hostDropped(ctx: *anyopaque, from: usize, to: usize) void {
+        const a: *App = @ptrCast(@alignCast(ctx));
+        const refs = a.drag_hosts.items;
+        if (from >= refs.len or to >= refs.len or from == to) return;
+        const moved = a.liveHost(refs[from]) orelse return;
+        const onto = a.liveHost(refs[to]) orelse return;
+        const i = std.mem.indexOfScalar(*Host, a.hosts.items, moved) orelse return;
+        _ = a.hosts.orderedRemove(i);
+        // Moved up, it takes the place of the host it lands on; moved down, the place under it.
+        const j = std.mem.indexOfScalar(*Host, a.hosts.items, onto) orelse a.hosts.items.len;
+        a.hosts.insertAssumeCapacity(@min(j + @intFromBool(to > from), a.hosts.items.len), moved);
+        // Saved in that order, before whichever saved host now follows it, so the next window
+        // lists the hosts the same way.
+        if (!moved.temporary) {
+            const at = std.mem.indexOfScalar(*Host, a.hosts.items, moved).?;
+            const next: ?[]const u8 = for (a.hosts.items[at + 1 ..]) |h| {
+                if (!h.temporary) break h.server.url;
+            } else null;
+            settings.moveHost(moved.server.url, next);
+        }
+        a.rebuildSidebar();
+        a.overview.changed();
+        a.board.changed();
     }
 
     fn clearDragIds(a: *App) void {
@@ -2833,6 +3166,12 @@ pub const App = struct {
         var buf: [1024]u8 = undefined;
         @import("../ui/goto.zig").openBrowser(a, t[0], t[1], t[2], a.focusedFolder(&buf), mode);
         return true;
+    }
+
+    /// A pane was clicked in a window's hover card.
+    fn hoverGo(ctx: *anyopaque, server: *Server, session_id: []const u8, window_id: []const u8, block_id: []const u8) void {
+        const a: *App = @ptrCast(@alignCast(ctx));
+        a.jumpTo(a.hostOf(server) orelse return, session_id, window_id, block_id);
     }
 
     /// Shows a pane wherever it is: its host, session and window, with the keyboard in it.
@@ -3813,7 +4152,7 @@ pub const App = struct {
             _ = gio.SimpleAction.signals.activate.connect(action, *App, &Thunk.run, a, .{});
             a.app.as(gio.ActionMap).addAction(action.as(gio.Action));
         }
-        inline for (.{ .{ "new-window-in", newWindowIn }, .{ "toggle-session", toggleSession }, .{ "filter", filterAction }, .{ "move-session-up", moveSessionUp }, .{ "move-session-down", moveSessionDown }, .{ "rename-session", renameSessionFromMenu }, .{ "delete-session", deleteSessionFromMenu } }) |e| {
+        inline for (.{ .{ "new-window-in", newWindowIn }, .{ "toggle-session", toggleSession }, .{ "toggle-host", toggleHost }, .{ "filter", filterAction }, .{ "new-session-on", newSessionOn }, .{ "move-session-up", moveSessionUp }, .{ "move-session-down", moveSessionDown }, .{ "rename-session", renameSessionFromMenu }, .{ "delete-session", deleteSessionFromMenu } }) |e| {
             const action = gio.SimpleAction.new(e[0], glib.VariantType.new("s"));
             const Thunk = struct {
                 fn run(_: *gio.SimpleAction, param: ?*glib.Variant, app: *App) callconv(.c) void {
@@ -4296,6 +4635,9 @@ pub const App = struct {
         };
         var buf: [2048]u8 = undefined;
         const see_through = prefs.window_opacity < 1 or prefs.terminal_opacity < 1;
+        // Under a pane shader each card draws its border in its own picture, so the shader bends
+        // it with the rest; the card's own border and shadow make way.
+        @import("../ui/workspace.zig").setShaded(@import("../terminal/shader.zig").pane.active());
         // A Mac window has round corners. On Linux the desktop decides, as Hyprland does with
         // its own rounding, so the window itself stays square.
         const radius: f64 = if (builtin.os.tag == .macos) window_radius else 0;
@@ -4316,7 +4658,12 @@ pub const App = struct {
             \\.board-column {{ background-color: alpha(@view_bg_color, {d:.2}); }}
             \\.board-card {{ background-color: alpha(@window_fg_color, 0.05); }}
             \\.board-card:hover {{ background-color: alpha(@window_fg_color, 0.09); }}
-        , .{ radius, prefs.window_opacity, prefs.terminal_opacity, prefs.terminal_opacity }, 0) catch "";
+        , .{
+            radius,
+            prefs.window_opacity,
+            prefs.terminal_opacity,
+            prefs.terminal_opacity,
+        }, 0) catch "";
         // No line between the sidebar and what is beside it, the panes or the board: neither the
         // split view's divider nor the edge libadwaita gives a sidebar. On Linux, no round
         // corners either.
@@ -4345,14 +4692,14 @@ pub const App = struct {
             \\.pane-card.focused { box-shadow: 0 0 8px alpha(black, 0.16); }
             \\.pane-card.floating.focused { box-shadow: 0 8px 28px alpha(black, 0.45); }
         ;
-        // Without its background the window draws nothing behind the panes. The board, which lies
-        // over them, has no window background to show then, so it gets the window's color itself.
-        // So does the sidebar, which shows there for as long as the keyboard is in it, as a
-        // card of its own beside the panes.
+        // Without its background the window draws nothing behind the panes, nor behind the
+        // board that lies over them: its columns sit on the desktop as the panes do. The
+        // sidebar, which shows there for as long as the keyboard is in it, gets the window's
+        // color itself, as a card of its own beside the panes.
         var bbuf: [512]u8 = undefined;
         const bare_text = if (!a.bare) "" else std.fmt.bufPrint(&bbuf,
             \\window.renux, window.renux .sidebar-pane {{ background-color: transparent; }}
-            \\window.renux .board, window.renux .renux-sidebar {{ background-color: alpha(@renux_shell, {d:.2}); }}
+            \\window.renux .renux-sidebar {{ background-color: alpha(@renux_shell, {d:.2}); }}
         , .{prefs.window_opacity}) catch "";
         var sbuf: [128]u8 = undefined;
         const sidebar_text = std.fmt.bufPrint(&sbuf, ".renux-sidebar list {{ font-size: {d:.2}em; }}", .{prefs.sidebar_text_scale}) catch "";
@@ -4361,11 +4708,14 @@ pub const App = struct {
         // Compact panes sit edge to edge with no outline, and say which has the keyboard by
         // their title's color. The highlight's own rules above would give the active one its
         // glow back, which showed as a line along whichever of its edges had room for it.
+        // Under a pane shader a card's border is drawn in its picture, to bend with it
+        // (`TermView.drawCardBorder`), so its own border and glow make way.
         const to_tray =
             \\window.tight .pane-card.focused:not(.floating) { box-shadow: none; }
             \\.pane-card.to-tray, .pane-card.to-tray.focused { border-color: transparent; box-shadow: none; transition: none; border-radius: 10px; }
             \\.pane-card.floating.to-tray, .pane-card.floating.to-tray.focused { box-shadow: 0 2px 10px alpha(black, 0.3); transition: box-shadow 240ms ease-out; }
             \\.layer-card.to-tray, .layer-card.to-tray.focused { border-color: transparent; transition: none; }
+            \\.pane-card.shaded, .pane-card.shaded.focused, .pane-card.shaded.floating.focused { border: none; box-shadow: none; transition: none; }
         ;
         const css_text = std.fmt.allocPrintSentinel(gpa, "{s}{s}\n{s}\n{s}\n{s}\n{s}\n{s}", .{ no_divider, corners, look_text, bare_text, highlight, sidebar_text, to_tray }, 0) catch return;
         defer gpa.free(css_text);
@@ -4446,6 +4796,11 @@ pub const App = struct {
         a.redrawAll();
     }
 
+    /// The shape or finish of program tiles changed in Settings: every tile follows.
+    pub fn iconsChanged(_: *App) void {
+        @import("../icons/blockicon.zig").restyle();
+    }
+
     pub fn redrawAll(a: *App) void {
         for (a.hosts.items) |h| h.workspace.redraw();
         a.refreshRows();
@@ -4463,13 +4818,105 @@ pub const App = struct {
     }
 
     fn toggleSession(a: *App, session_id: []const u8) void {
-        if (a.collapsed.fetchRemove(session_id)) |e| {
-            gpa.free(e.key);
-        } else {
-            const key = gpa.dupe(u8, session_id) catch return;
-            a.collapsed.put(gpa, key, {}) catch gpa.free(key);
+        a.toggleFold(false, session_id);
+    }
+
+    /// Folds a host's sessions away under its heading, or brings them back.
+    fn toggleHost(a: *App, page: []const u8) void {
+        a.toggleFold(true, page);
+    }
+
+    fn setHostFolded(a: *App, page: []const u8, fold: bool) void {
+        if (fold) {
+            if (a.folded_hosts.contains(page)) return;
+            const key = gpa.dupe(u8, page) catch return;
+            a.folded_hosts.put(gpa, key, {}) catch gpa.free(key);
+        } else if (a.folded_hosts.fetchRemove(page)) |e| gpa.free(e.key);
+    }
+
+    /// Folds or unfolds a session's windows, or with `host`, a host's sessions: `id` is then
+    /// the host's page.
+    fn toggleFold(a: *App, host: bool, id: []const u8) void {
+        // A fold still sliding shut is finished first, so two in a row both happen.
+        if (a.fold_timer != 0) {
+            _ = glib.Source.remove(a.fold_timer);
+            _ = foldSettled(a);
         }
+        const folded = if (host) a.folded_hosts.contains(id) else a.collapsed.contains(id);
+        if (folded) {
+            // Its rows slide open as the sidebar builds them.
+            if (host) a.setHostFolded(id, false) else a.setCollapsed(id, false);
+            return a.rebuildSidebar();
+        }
+        // Its rows fade where they are as everything under them slides up over them, and only
+        // then is the sidebar built without them: it comes out looking just as it was left.
+        const fold = if (host) a.hostRows(id) else a.sessionRows(id);
+        const count = fold[1] - fold[0];
+        const ready = count > 0 and count <= max_fold and animated() and !a.sidebar_stale;
+        // The room the rows take, each with the space above it, is what the sidebar loses. Not
+        // the row that follows, whose own space above it stays when they are gone.
+        const height: f64 = if (ready) @floatFromInt(a.rowsHeight(fold[0], fold[1])) else 0;
+        const owned = if (height > 0) gpa.dupe(u8, id) catch null else null;
+        if (owned == null) {
+            if (host) a.setHostFolded(id, true) else a.setCollapsed(id, true);
+            return a.rebuildSidebar();
+        }
+        setFoldMotion(height, count, true);
+        var i: usize = 0;
+        while (a.sidebar.getRowAtIndex(@intCast(i))) |row| : (i += 1) {
+            const w = row.as(gtk.Widget);
+            // Whatever an earlier fold left on the rows would play again with this one's numbers.
+            inline for (.{ "arriving", "opening" }) |old| w.removeCssClass(old);
+            for (stagger) |old| w.removeCssClass(old.ptr);
+            if (i < fold[0]) continue;
+            if (i < fold[1]) {
+                w.addCssClass("leaving");
+                w.addCssClass(stagger[i - fold[0]]);
+            } else w.addCssClass("closing");
+        }
+        a.folding = owned;
+        a.folding_host = host;
+        a.fold_timer = glib.timeoutAdd(@intFromFloat(fold_ms), &foldSettled, a);
+    }
+
+    /// Where a session's window rows are in the sidebar: the first, and one past the last.
+    fn sessionRows(a: *App, session_id: []const u8) [2]usize {
+        var first: ?usize = null;
+        var end: usize = 0;
+        for (a.rows.items, 0..) |r, i| {
+            const row = r orelse continue;
+            if (row.window_id.len == 0 or row.block_id.len > 0 or !std.mem.eql(u8, row.session_id, session_id)) continue;
+            if (first == null) first = i;
+            end = i + 1;
+        }
+        return .{ first orelse 0, end };
+    }
+
+    /// Where the rows under a host's heading are in the sidebar: the first, and one past the
+    /// last. None while the sidebar is out of step with what it should show.
+    fn hostRows(a: *App, page: []const u8) [2]usize {
+        var plan: std.ArrayList(RowPlan) = .empty;
+        defer plan.deinit(gpa);
+        a.planSidebar(&plan);
+        if (plan.items.len != a.row_marks.items.len) return .{ 0, 0 };
+        for (plan.items, a.row_marks.items) |want, have| if (want.key != have.key) return .{ 0, 0 };
+        const head = for (plan.items, 0..) |want, i| {
+            if (want.kind == .host and std.mem.eql(u8, want.host.page, page)) break i;
+        } else return .{ 0, 0 };
+        var end = head + 1;
+        while (end < plan.items.len and plan.items[end].kind != .host) end += 1;
+        return .{ head + 1, end };
+    }
+
+    fn foldSettled(data: ?*anyopaque) callconv(.c) c_int {
+        const a: *App = @ptrCast(@alignCast(data.?));
+        a.fold_timer = 0;
+        const id = a.folding orelse return 0;
+        a.folding = null;
+        defer gpa.free(id);
+        if (a.folding_host) a.setHostFolded(id, true) else a.setCollapsed(id, true);
         a.rebuildSidebar();
+        return 0;
     }
 
     fn promptPrev(a: *App) void {
@@ -4554,7 +5001,7 @@ pub const App = struct {
     }
 
     /// With sharp gaps asked for and no window background, has the desktop blur only what is
-    /// behind the cards on screen: the panes', the sidebar's while it shows, or the board. A
+    /// behind the cards on screen: the panes', the sidebar's while it shows, or the board's columns. A
     /// desktop that blurs all of a see-through window otherwise blurs the room between the
     /// cards too. Called as the cards are drawn, so what is blurred moves with them; the
     /// overview names its tabs itself while it is open.
@@ -4580,11 +5027,28 @@ pub const App = struct {
         a.window.as(gtk.Native).getSurfaceTransform(&dx, &dy);
         const parts = &a.frost_now;
         parts.clearRetainingCapacity();
-        var at: graphene.Rect = undefined;
         if (a.board.shown()) {
-            if (a.card.computeBounds(win, &at) != 0) parts.append(gpa, .{ .x = at.f_origin.f_x + dx, .y = at.f_origin.f_y + dy, .w = at.f_size.f_width, .h = at.f_size.f_height }) catch return;
+            a.board.frostParts(win, dx, dy, parts);
         } else if (a.workspace) |ws| ws.frostParts(win, dx, dy, parts);
         if (a.sidebarFrost()) |part| parts.append(gpa, part) catch return;
+        // Only what is inside the window is named: Hyprland blurs nothing at all when any
+        // part named lies outside it, as a card does for a moment while the window is made
+        // narrower than what it holds.
+        const right: f64 = @floatFromInt(surface.getWidth());
+        const bottom: f64 = @floatFromInt(surface.getHeight());
+        var kept: usize = 0;
+        for (parts.items) |p| {
+            const x0 = std.math.clamp(p.x, 0, right);
+            const y0 = std.math.clamp(p.y, 0, bottom);
+            const x1 = std.math.clamp(p.x + p.w, 0, right);
+            const y1 = std.math.clamp(p.y + p.h, 0, bottom);
+            if (x1 <= x0 or y1 <= y0) continue;
+            // An outline is kept only for a part wholly inside; cut, it is a plain rectangle.
+            const whole = x0 == p.x and y0 == p.y and x1 == p.x + p.w and y1 == p.y + p.h;
+            parts.items[kept] = .{ .x = x0, .y = y0, .w = x1 - x0, .h = y1 - y0, .radius = p.radius, .outline = if (whole) p.outline else &.{}, .band = p.band, .outline_key = if (whole) p.outline_key else 0 };
+            kept += 1;
+        }
+        parts.shrinkRetainingCapacity(kept);
         if (a.frosting and a.frost_said == wayland.said and std.mem.eql(u8, std.mem.sliceAsBytes(parts.items), std.mem.sliceAsBytes(a.frost_sent.items))) return;
         wayland.blurParts(surface, parts.items);
         a.frosting = true;
@@ -5146,10 +5610,12 @@ fn runScript(_: ?*anyopaque) callconv(.c) c_int {
             if (a.sidebarCursor()) |at| std.log.info("sidebar cursor on row {d}", .{at});
             continue;
         }
-        if (std.mem.eql(u8, cmd, "session-drag")) {
+        if (std.mem.eql(u8, cmd, "session-drag") or std.mem.eql(u8, cmd, "host-drag") or std.mem.eql(u8, cmd, "window-drag")) {
             // Dragging a session in the sidebar without a mouse: `session-drag 1 80` takes hold
             // of the second session's heading and moves it 80 down, `session-drag move 120`
-            // moves it on, and `session-drag drop` lets go.
+            // moves it on, and `session-drag drop` lets go. `host-drag` does the same with a
+            // host's heading, and `window-drag` with a window's row.
+            const heading: [:0]const u8 = if (cmd[0] == 'h') "host-row" else if (cmd[0] == 'w') "window-row" else "session-row";
             const what = it.next() orelse continue;
             if (std.mem.eql(u8, what, "drop")) {
                 a.session_dragging = false;
@@ -5160,7 +5626,7 @@ fn runScript(_: ?*anyopaque) callconv(.c) c_int {
                 var nth = std.fmt.parseInt(usize, what, 10) catch continue;
                 var child = a.sidebar.as(gtk.Widget).getFirstChild();
                 while (child) |c| : (child = c.getNextSibling()) {
-                    if (c.hasCssClass("session-row") == 0) continue;
+                    if (c.hasCssClass(heading.ptr) == 0) continue;
                     if (nth > 0) {
                         nth -= 1;
                         continue;
@@ -5192,6 +5658,13 @@ fn runScript(_: ?*anyopaque) callconv(.c) c_int {
             const x = std.fmt.parseFloat(f64, it.next() orelse "0") catch 0;
             const y = std.fmt.parseFloat(f64, it.next() orelse "0") catch 0;
             if (moving) ws.simulateChipMove(x, y) else ws.simulateChipCarry(std.fmt.parseInt(usize, what, 10) catch continue, x, y);
+            continue;
+        }
+        if (std.mem.eql(u8, cmd, "board-divider")) {
+            // A divider between the board's columns, dragged: `board-divider 0 -120` takes the
+            // first one 120 px to the left.
+            const i = std.fmt.parseInt(usize, it.next() orelse "0", 10) catch 0;
+            a.board.simulateDivider(i, std.fmt.parseFloat(f64, it.next() orelse "0") catch 0);
             continue;
         }
         if (std.mem.eql(u8, cmd, "overview-step")) {

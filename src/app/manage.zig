@@ -55,7 +55,6 @@ pub fn agentsGroup(p: *adw.PreferencesPage, a: *App) *adw.PreferencesGroup {
     if (!rexInstalled()) return g;
     const agents = adw.ActionRow.new();
     agents.as(adw.PreferencesRow).setTitle("Coding agents");
-    agents.setSubtitle("Let coding agents such as Claude Code use Rex");
     showOutput(agents, &.{ "rex", "--autostart=false", "skill", "status" }, "Let coding agents such as Claude Code use Rex");
     const setup = gtk.Button.newWithLabel("Set Up");
     setup.as(gtk.Widget).setValign(.center);

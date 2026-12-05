@@ -153,7 +153,6 @@ pub fn build(p: *adw.PreferencesPage, a: *App) void {
     g.add(update_row.as(gtk.Widget));
     const look = adw.SwitchRow.new();
     look.as(adw.PreferencesRow).setTitle("Look for Rex updates");
-    look.as(adw.ActionRow).setSubtitle("Reads Rex's public list of releases and says when this server could be updated");
     look.setActive(@intFromBool(settings.current.rex_updates));
     g.add(look.as(gtk.Widget));
 
@@ -194,7 +193,6 @@ pub fn build(p: *adw.PreferencesPage, a: *App) void {
         tg.add(account.as(gtk.Widget));
         const serve = adw.SwitchRow.new();
         serve.as(adw.PreferencesRow).setTitle("Serve over Tailscale");
-        serve.as(adw.ActionRow).setSubtitle("Connect to this computer's Rex server over your tailnet");
         tg.add(serve.as(gtk.Widget));
         const limit = adw.SwitchRow.new();
         limit.as(adw.PreferencesRow).setTitle("Limit access to your Tailscale account");

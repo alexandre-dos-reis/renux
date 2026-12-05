@@ -6,6 +6,7 @@ const gobject = @import("gobject");
 const gio = @import("gio");
 const gtk = @import("gtk");
 const theme_editor = @import("theme_editor.zig");
+const draw_util = @import("../util/draw.zig");
 const cairo = @import("cairo");
 const adw = @import("adw");
 const pango = @import("pango");
@@ -50,7 +51,6 @@ const Ctx = struct {
     /// The Server page, kept up to date while the window is open.
     server_page: ?*adw.PreferencesPage = null,
     /// The check marks of the theme rows.
-    theme_checks: std.ArrayList(*ThemePick) = .empty,
     /// Theme values for the light and dark pickers: "" follows the host.
     theme_values: std.ArrayList([:0]u8) = .empty,
     font_family: ?*adw.ComboRow = null,
@@ -82,6 +82,8 @@ pub fn open(app: *App) void {
         _ = shown.dialog.as(gtk.Widget).grabFocus();
         return;
     }
+    // What the icons' sample shows as "Before".
+    art.icons_before = @import("../icons/programs.zig").Style.chosen();
     const ctx = gpa.create(Ctx) catch return;
     ctx.* = .{
         .app = app,
@@ -326,10 +328,9 @@ fn sampleRow(ctx: *Ctx, g: *adw.PreferencesGroup, kind: art.Sample) void {
 }
 
 /// A switch with the colored mark of the status it is about.
-fn statusSwitch(ctx: *Ctx, g: *adw.PreferencesGroup, kind: art.Status, title: [:0]const u8, subtitle: [:0]const u8, field: *bool) void {
+fn statusSwitch(ctx: *Ctx, g: *adw.PreferencesGroup, kind: art.Status, title: [:0]const u8, field: *bool) void {
     const row = adw.SwitchRow.new();
     row.as(adw.PreferencesRow).setTitle(title.ptr);
-    row.as(adw.ActionRow).setSubtitle(subtitle.ptr);
     row.as(adw.ActionRow).addPrefix(art.status(kind));
     row.setActive(@intFromBool(field.*));
     g.add(row.as(gtk.Widget));
@@ -346,10 +347,9 @@ fn rowButton(label: [:0]const u8) *gtk.Button {
 }
 
 /// A switch bound to one of the settings, with an optional follow-up when it changes.
-fn switchRow(ctx: *Ctx, g: *adw.PreferencesGroup, title: [:0]const u8, subtitle: ?[:0]const u8, field: *bool, after: ?*const fn (*App) void) void {
+fn switchRow(ctx: *Ctx, g: *adw.PreferencesGroup, title: [:0]const u8, field: *bool, after: ?*const fn (*App) void) void {
     const row = adw.SwitchRow.new();
     row.as(adw.PreferencesRow).setTitle(title.ptr);
-    if (subtitle) |s| row.as(adw.ActionRow).setSubtitle(s.ptr);
     row.setActive(@intFromBool(field.*));
     g.add(row.as(gtk.Widget));
     const t = ctx.keep(Bound(bool){ .ctx = ctx, .field = field, .after = after }) orelse return;
@@ -364,10 +364,9 @@ fn toggled(row: *adw.SwitchRow, _: *gobject.ParamSpec, t: *Bound(bool)) callconv
 }
 
 /// A number spinner bound to one of the settings, applied as it changes.
-fn numberRow(ctx: *Ctx, g: *adw.PreferencesGroup, title: [:0]const u8, subtitle: ?[:0]const u8, field: *f64, min: f64, max: f64, step: f64, digits: c_uint, after: *const fn (*App) void) void {
+fn numberRow(ctx: *Ctx, g: *adw.PreferencesGroup, title: [:0]const u8, field: *f64, min: f64, max: f64, step: f64, digits: c_uint, after: *const fn (*App) void) void {
     const row = adw.SpinRow.newWithRange(min, max, step);
     row.as(adw.PreferencesRow).setTitle(title.ptr);
-    if (subtitle) |s| row.as(adw.ActionRow).setSubtitle(s.ptr);
     row.setDigits(digits);
     row.setValue(field.*);
     g.add(row.as(gtk.Widget));
@@ -383,14 +382,13 @@ fn numberChanged(row: *adw.SpinRow, _: *gobject.ParamSpec, n: *Bound(f64)) callc
 }
 
 /// A 20 to 100 percent spinner for an opacity, stored as 0.2 to 1.
-fn percentRow(ctx: *Ctx, g: *adw.PreferencesGroup, title: [:0]const u8, subtitle: [:0]const u8, field: *f64) void {
-    rangePercentRow(ctx, g, title, subtitle, field, 20, 100);
+fn percentRow(ctx: *Ctx, g: *adw.PreferencesGroup, title: [:0]const u8, field: *f64) void {
+    rangePercentRow(ctx, g, title, field, 20, 100);
 }
 
-fn rangePercentRow(ctx: *Ctx, g: *adw.PreferencesGroup, title: [:0]const u8, subtitle: ?[:0]const u8, field: *f64, min: f64, max: f64) void {
+fn rangePercentRow(ctx: *Ctx, g: *adw.PreferencesGroup, title: [:0]const u8, field: *f64, min: f64, max: f64) void {
     const row = adw.SpinRow.newWithRange(min, max, 5);
     row.as(adw.PreferencesRow).setTitle(title.ptr);
-    if (subtitle) |sub| row.as(adw.ActionRow).setSubtitle(sub.ptr);
     row.setValue(@round(field.* * 100));
     g.add(row.as(gtk.Widget));
     const n = ctx.keep(Bound(f64){ .ctx = ctx, .field = field, .after = App.applyLook }) orelse return;
@@ -405,10 +403,9 @@ fn percentChanged(row: *adw.SpinRow, _: *gobject.ParamSpec, n: *Bound(f64)) call
 }
 
 /// A color setting: a picked color, or none (0) for the default that `reset` names.
-fn colorPicker(ctx: *Ctx, g: *adw.PreferencesGroup, title: [:0]const u8, subtitle: ?[:0]const u8, field: *u32, reset: [:0]const u8, after: *const fn (*App) void) void {
+fn colorPicker(ctx: *Ctx, g: *adw.PreferencesGroup, title: [:0]const u8, field: *u32, reset: [:0]const u8, after: *const fn (*App) void) void {
     const row = adw.ActionRow.new();
     row.as(adw.PreferencesRow).setTitle(title.ptr);
-    if (subtitle) |sub| row.setSubtitle(sub.ptr);
     const button = gtk.ColorDialogButton.new(gtk.ColorDialog.new());
     button.as(gtk.Widget).setValign(.center);
     if (field.* != 0) button.setRgba(&Rgb.of(field.*).rgba());
@@ -498,19 +495,18 @@ fn serverPage(ctx: *Ctx) *gtk.Widget {
     label.setShowApplyButton(1);
     _ = adw.EntryRow.signals.apply.connect(label, *Ctx, &labelApplied, ctx, .{});
     info.add(label.as(gtk.Widget));
-    switchRow(ctx, info, "Remote Control", "Let Rex and other clients perform actions in this app", &settings.current.remote_control, null);
+    switchRow(ctx, info, "Remote Control", &settings.current.remote_control, null);
 
     const agents = @import("../app/manage.zig").agentsGroup(p, a);
-    switchRow(ctx, agents, "Keep this computer awake while an agent is working", "Prevents suspend and idle sleep while any pane reports working", &settings.current.keep_awake_while_working, App.awakeChanged);
+    switchRow(ctx, agents, "Keep this computer awake while an agent is working", &settings.current.keep_awake_while_working, App.awakeChanged);
     const more = group(p, "Help");
-    inline for (.{ .{ "Diagnostics", "What Renux knows about each host, to copy into a bug report", "client.diagnostics" }, .{ "Welcome pages", "The short tour from the first launch", "client.onboarding" } }) |e| {
+    inline for (.{ .{ "Diagnostics", "client.diagnostics" }, .{ "Welcome pages", "client.onboarding" } }) |e| {
         const row = adw.ActionRow.new();
         row.as(adw.PreferencesRow).setTitle(e[0]);
-        row.setSubtitle(e[1]);
         const open_button = rowButton("Open");
         const H = struct {
             fn run(_: *gtk.Button, cx: *Ctx) callconv(.c) void {
-                if (cx.app.current) |h| _ = App.perform(h, e[2], null, null);
+                if (cx.app.current) |h| _ = App.perform(h, e[1], null, null);
             }
         };
         _ = gtk.Button.signals.clicked.connect(open_button, *Ctx, &H.run, ctx, .{});
@@ -533,15 +529,15 @@ fn labelApplied(row: *adw.EntryRow, _: *Ctx) callconv(.c) void {
 fn interfacePage(ctx: *Ctx) *gtk.Widget {
     const p = page();
     const window = group(p, "Window");
-    switchRow(ctx, window, "Show window on launch", "Off starts Renux hidden; renux --toggle, bound to a desktop shortcut, shows and hides it", &settings.current.show_on_launch, null);
-    switchRow(ctx, window, "Window buttons", "The close, minimize and maximize buttons in the top left corner", &settings.current.window_buttons, App.windowButtonsChanged);
-    switchRow(ctx, window, "Unread badge", "The number of panes that need you, on the Dock or the desktop's launcher", &settings.current.unread_badge, null);
-    numberRow(ctx, window, "Sidebar text size", "As a multiple of the normal size", &settings.current.sidebar_text_scale, 0.8, 1.4, 0.05, 2, App.applyLook);
+    switchRow(ctx, window, "Show window on launch", &settings.current.show_on_launch, null);
+    switchRow(ctx, window, "Window buttons", &settings.current.window_buttons, App.windowButtonsChanged);
+    switchRow(ctx, window, "Unread badge", &settings.current.unread_badge, null);
+    numberRow(ctx, window, "Sidebar text size", &settings.current.sidebar_text_scale, 0.8, 1.4, 0.05, 2, App.applyLook);
 
     const tabs = group(p, "Tabs");
     cards(ctx, tabs, "Tab style", settings.TabPosition, &settings.current.tab_position, &.{ "Left Side", "Right Side", "Above" }, &.{ .tabs_left, .tabs_right, .tabs_above }, App.tabsChanged);
-    switchRow(ctx, tabs, "Fill available space", "Tabs above the panes share the width", &settings.current.tab_fill, App.tabsChanged);
-    switchRow(ctx, tabs, "Show each process", "A tab lists every program in its window", &settings.current.tab_processes, App.tabsChanged);
+    switchRow(ctx, tabs, "Fill available space", &settings.current.tab_fill, App.tabsChanged);
+    switchRow(ctx, tabs, "Show each process", &settings.current.tab_processes, App.tabsChanged);
 
     const panes = group(p, "Panes");
     const Tight = struct {
@@ -550,28 +546,28 @@ fn interfacePage(ctx: *Ctx) *gtk.Widget {
         }
     };
     boolCards(ctx, panes, "Pane style", &settings.current.tight, "Comfortable", .panes_roomy, "Compact", .panes_compact, Tight.apply);
-    switchRow(ctx, panes, "Show pane headers", "The title row with the program, folder and pane buttons", &settings.current.show_headers, App.headersChanged);
-    switchRow(ctx, panes, "Use color for program icons", "Brand colors for known programs, like Rex's tab icons", &settings.current.brand_icons, App.redrawAll);
-    switchRow(ctx, panes, "Match program backgrounds", "A pane's frame takes the background color of the program in it", &settings.current.match_program_bg, App.applyLook);
-    switchRow(ctx, panes, "Autobalance splits", "Panes share space evenly after one opens or closes", &settings.current.autobalance, null);
+    switchRow(ctx, panes, "Show pane headers", &settings.current.show_headers, App.headersChanged);
+    switchRow(ctx, panes, "Use color for program icons", &settings.current.brand_icons, App.redrawAll);
+    switchRow(ctx, panes, "Match program backgrounds", &settings.current.match_program_bg, App.applyLook);
+    switchRow(ctx, panes, "Autobalance splits", &settings.current.autobalance, null);
 
     const focus = group(p, "Focus");
-    switchRow(ctx, focus, "Focus follows mouse", "Pointing at a pane gives it the keyboard", &settings.current.focus_follows_mouse, null);
-    rangePercentRow(ctx, focus, "Fade inactive panes", "How much panes without the keyboard dim, in percent", &settings.current.fade_inactive, 0, 60);
-    switchRow(ctx, focus, "Fade panes for inactive windows", "Dim every pane while Renux isn't the window in use", &settings.current.fade_inactive_window, App.redrawAllPub);
+    switchRow(ctx, focus, "Focus follows mouse", &settings.current.focus_follows_mouse, null);
+    rangePercentRow(ctx, focus, "Fade inactive panes", &settings.current.fade_inactive, 0, 60);
+    switchRow(ctx, focus, "Fade panes for inactive windows", &settings.current.fade_inactive_window, App.redrawAllPub);
 
     const hl = group(p, "Active Pane Highlight");
-    switchRow(ctx, hl, "Show border on active pane", null, &settings.current.highlight_border, App.applyLook);
-    switchRow(ctx, hl, "Animate active pane highlight", "The border fades in as focus moves", &settings.current.highlight_animate, App.applyLook);
-    rangePercentRow(ctx, hl, "Highlight opacity", null, &settings.current.highlight_opacity, 10, 100);
-    colorPicker(ctx, hl, "Highlight color", "The theme's accent unless one is picked", &settings.current.highlight_color, "Use Accent", App.applyLook);
+    switchRow(ctx, hl, "Show border on active pane", &settings.current.highlight_border, App.applyLook);
+    switchRow(ctx, hl, "Animate active pane highlight", &settings.current.highlight_animate, App.applyLook);
+    rangePercentRow(ctx, hl, "Highlight opacity", &settings.current.highlight_opacity, 10, 100);
+    colorPicker(ctx, hl, "Highlight color", &settings.current.highlight_color, "Use Accent", App.applyLook);
 
     const trackpad = group(p, "Trackpad");
-    switchRow(ctx, trackpad, "Trackpad gestures", "Swipe sideways with two fingers to switch tabs", &settings.current.trackpad_gestures, null);
-    numberRow(ctx, trackpad, "Trackpad scroll speed", "How far text moves for the fingers' movement; 2 is what terminals on a Mac do", &settings.current.scroll_speed, 0.5, 5, 0.25, 2, App.redrawAllPub);
+    switchRow(ctx, trackpad, "Trackpad gestures", &settings.current.trackpad_gestures, null);
+    numberRow(ctx, trackpad, "Trackpad scroll speed", &settings.current.scroll_speed, 0.5, 5, 0.25, 2, App.redrawAllPub);
 
     const go = group(p, "Go to Anything");
-    switchRow(ctx, go, "Show recently used paths", "Folders your panes were in, to change to again", &settings.current.recent_paths_shown, null);
+    switchRow(ctx, go, "Show recently used paths", &settings.current.recent_paths_shown, null);
     return p.as(gtk.Widget);
 }
 
@@ -584,19 +580,20 @@ fn effectsPage(ctx: *Ctx) *gtk.Widget {
     // Each is one layer: the terminals aren't drawn over the window's own background.
     const mac = @import("builtin").os.tag == .macos;
     const see = group(p, "Transparency");
-    percentRow(ctx, see, "Window", "One layer over the whole window: the sidebar, the board, and behind the panes", &settings.current.window_opacity);
-    percentRow(ctx, see, "Terminals", "The panes and the board's columns, laid over the window's layer, so they're frosted more", &settings.current.terminal_opacity);
-    switchRow(ctx, see, "Window background", "Off, the window draws none: the panes, the sidebar and the board are cards with the desktop between them", &settings.current.window_background, App.applyLook);
-    if (!mac) switchRow(ctx, see, "Sharp gaps", "Without the window background, the desktop between the cards isn't blurred. Hyprland then draws the whole window again on every update, which can feel less smooth", &settings.current.sharp_gaps, App.applyLook);
+    percentRow(ctx, see, "Window", &settings.current.window_opacity);
+    percentRow(ctx, see, "Terminals", &settings.current.terminal_opacity);
+    switchRow(ctx, see, "Window background", &settings.current.window_background, App.applyLook);
+    if (!mac) switchRow(ctx, see, "Sharp gaps", &settings.current.sharp_gaps, App.applyLook);
     // On Linux the desktop does any blurring, so there's nothing for Renux to switch.
-    if (mac) switchRow(ctx, see, "Blur", "Frost what shows through", &settings.current.blur, App.applyLook);
+    if (mac) switchRow(ctx, see, "Blur", &settings.current.blur, App.applyLook);
     shaderRow(ctx, p);
     return p.as(gtk.Widget);
 }
 
 // Themes.
 
-const ThemePick = struct { ctx: *Ctx, value: [:0]const u8, check: *gtk.Widget };
+/// A theme's card: the setting it stands for, and its colors, or none to follow the host.
+const ThemePick = struct { ctx: *Ctx, value: [:0]const u8, colors: ?@import("../rex/stream.zig").Colors };
 
 /// Fills a picker's list with every theme, and `ctx.theme_values` with the setting for each.
 fn themeNames(ctx: *Ctx, list: *gtk.StringList) void {
@@ -678,7 +675,6 @@ fn shaderPicker(ctx: *Ctx, g: *adw.PreferencesGroup, ui: *ParamsUi) void {
     }
     const row = adw.ComboRow.new();
     row.as(adw.PreferencesRow).setTitle(if (ui.kind == .pane) "Pane shader" else "Cursor shader");
-    row.as(adw.ActionRow).setSubtitle(if (ui.kind == .pane) "Each pane is drawn through it" else "Drawn at the window's one cursor, which moves with the keyboard from pane to pane");
     row.setModel(list.as(gio.ListModel));
     for (values.items, 0..) |v, i| if (std.mem.eql(u8, v, current)) row.setSelected(@intCast(i));
     g.add(row.as(gtk.Widget));
@@ -691,6 +687,7 @@ fn shaderPicker(ctx: *Ctx, g: *adw.PreferencesGroup, ui: *ParamsUi) void {
             settings.setString(pk.field, pk.values[i]);
             programOf(pk.ui.kind).reload();
             pk.ui.rebuild();
+            pk.ui.ctx.app.applyLook();
             pk.ui.ctx.app.redrawAll();
         }
     };
@@ -781,7 +778,10 @@ fn humanName(buf: []u8, name: []const u8) [:0]const u8 {
 
 /// A bundled shader's name as a title: crt is CRT, cursor-trail is Cursor trail.
 fn shaderTitle(buf: []u8, name: []const u8) [:0]const u8 {
-    if (std.mem.eql(u8, name, "crt")) return "CRT";
+    // Initialisms keep their capitals.
+    for ([_][2][:0]const u8{ .{ "crt", "CRT" }, .{ "vhs", "VHS" }, .{ "lcd", "LCD" } }) |pair| {
+        if (std.mem.eql(u8, name, pair[0])) return pair[1];
+    }
     const n = @min(name.len, buf.len - 1);
     for (name[0..n], 0..) |ch, i| buf[i] = if (ch == '-') ' ' else if (i == 0) std.ascii.toUpper(ch) else ch;
     buf[n] = 0;
@@ -923,25 +923,20 @@ fn rebuildThemes(ctx: *Ctx) void {
 
 fn themesPage(ctx: *Ctx) *gtk.Widget {
     const p = page();
-    ctx.theme_checks.clearRetainingCapacity();
     const look = group(p, "Appearance");
     cards(ctx, look, "Color scheme", settings.ColorScheme, &settings.current.color_scheme, &.{ "Auto", "Light", "Dark" }, &.{ .scheme_auto, .scheme_light, .scheme_dark }, App.themeChanged);
-    switchRow(ctx, look, "Separate light and dark themes", "Follow the system's appearance with a theme for each", &settings.current.theme_follow_system, App.themeChanged);
-    switchRow(ctx, look, "Use colors from system theme", "Color the window from the GTK theme instead of the terminal theme", &settings.current.desktop_colors, App.desktopColorsChanged);
+    switchRow(ctx, look, "Separate light and dark themes", &settings.current.theme_follow_system, App.themeChanged);
+    switchRow(ctx, look, "Use colors from system theme", &settings.current.desktop_colors, App.desktopColorsChanged);
     slotRow(ctx, look, "Light theme", &settings.current.theme_light);
     slotRow(ctx, look, "Dark theme", &settings.current.theme_dark);
-    const g = group(p, "Terminal Theme");
-    themeRow(ctx, g, "Follow host", "", null);
-    for (&themes.builtins) |*t| themeRow(ctx, g, t.name, t.name, t);
-    if (std.mem.startsWith(u8, settings.current.theme, "file:")) {
-        const path = settings.current.theme["file:".len..];
-        themeRow(ctx, g, std.fs.path.basename(path), settings.current.theme, null);
-    }
+    iconRows(ctx, p);
+    const hover = group(p, "Window Hover Card");
+    cards(ctx, hover, "Style", settings.HoverCard, &settings.current.hover_card, &.{ "List", "Layout", "Peek", "Timeline" }, &.{ .hover_list, .hover_map, .hover_peek, .hover_timeline }, App.redrawAll);
+    themeGrid(ctx, p);
     customThemes(ctx, p);
     const imp = group(p, "Import Theme");
     const row = adw.ActionRow.new();
     row.as(adw.PreferencesRow).setTitle("Import a Ghostty theme file");
-    row.setSubtitle("It replaces the colors here and in every pane");
     const b = gtk.Button.newWithLabel("Import");
     b.as(gtk.Widget).setValign(.center);
     _ = gtk.Button.signals.clicked.connect(b, *Ctx, &importClicked, ctx, .{});
@@ -950,46 +945,227 @@ fn themesPage(ctx: *Ctx) *gtk.Widget {
     return p.as(gtk.Widget);
 }
 
-fn themeRow(ctx: *Ctx, g: *adw.PreferencesGroup, title: []const u8, value: []const u8, t: ?*const themes.Theme) void {
-    const row = adw.ActionRow.new();
-    setRowText(row, title, null);
-    if (t) |theme| {
-        const swatch = gtk.DrawingArea.new();
-        swatch.setContentWidth(120);
-        swatch.setContentHeight(22);
-        swatch.setDrawFunc(&drawSwatch, @constCast(theme), null);
-        swatch.as(gtk.Widget).setValign(.center);
-        row.addPrefix(swatch.as(gtk.Widget));
-    }
-    const check = gtk.Image.newFromIconName("object-select-symbolic");
-    check.as(gtk.Widget).setVisible(@intFromBool(std.mem.eql(u8, settings.current.theme, value)));
-    row.addSuffix(check.as(gtk.Widget));
-    row.as(gtk.ListBoxRow).setActivatable(1);
-    g.add(row.as(gtk.Widget));
-    const pick = ctx.keep(ThemePick{ .ctx = ctx, .value = ctx.al().dupeSentinel(u8, value, 0) catch return, .check = check.as(gtk.Widget) }) orelse return;
-    ctx.theme_checks.append(ctx.al(), pick) catch {};
-    _ = adw.ActionRow.signals.activated.connect(row, *ThemePick, &themePicked, pick, .{});
+/// How program icons look: with a tile or without, the tile's shape and the three parts of
+/// its finish, under a picture of the icons as they were when the window opened and as they
+/// are now.
+fn iconRows(ctx: *Ctx, p: *adw.PreferencesPage) void {
+    const g = group(p, "Program Icons");
+    const box = gtk.Box.new(.vertical, 0);
+    box.as(gtk.Widget).addCssClass("settings-sample-row");
+    box.append(keepDrawing(ctx, art.iconSample()));
+    plainRow(g, box.as(gtk.Widget));
+    switchRow(ctx, g, "Icon backgrounds", &settings.current.icon_backgrounds, App.iconsChanged);
+    segments(ctx, g, "Shape", settings.IconShape, &settings.current.icon_shape, &.{ "Wide", "Square" }, App.iconsChanged);
+    stackRow(ctx, g);
+    const finish = ctx.keep(IconFinish{}) orelse return;
+    finish.sliders[0] = finishRow(ctx, g, "Gradient", "icon_gradient", 40);
+    finish.sliders[1] = finishRow(ctx, g, "Rim light", "icon_rim", 70);
+    finish.sliders[2] = finishRow(ctx, g, "Gloss", "icon_gloss", 50);
+    const reset = rowButton("Reset");
+    _ = gtk.Button.signals.clicked.connect(reset, *IconFinish, &IconFinish.reset, finish, .{});
+    g.setHeaderSuffix(reset.as(gtk.Widget));
 }
 
-fn themePicked(_: *adw.ActionRow, pick: *ThemePick) callconv(.c) void {
+/// How many of a window's other panes show as tiles behind its own: a slider from none to
+/// three, with a mark at each.
+fn stackRow(ctx: *Ctx, g: *adw.PreferencesGroup) void {
+    const row = adw.ActionRow.new();
+    row.as(adw.PreferencesRow).setTitle("Tiles behind");
+    const scale = gtk.Scale.newWithRange(.horizontal, 0, 3, 1);
+    scale.setDrawValue(1);
+    scale.setDigits(0);
+    scale.setValuePos(.left);
+    for (0..4) |i| scale.addMark(@floatFromInt(i), .bottom, null);
+    scale.as(gtk.Range).setRoundDigits(0);
+    scale.as(gtk.Widget).setSizeRequest(220, -1);
+    scale.as(gtk.Widget).setValign(.center);
+    scale.as(gtk.Range).setValue(@round(settings.current.icon_stack));
+    row.addSuffix(scale.as(gtk.Widget));
+    g.add(row.as(gtk.Widget));
+    const bound = ctx.keep(Bound(f64){ .ctx = ctx, .field = &settings.current.icon_stack, .after = App.iconsChanged }) orelse return;
+    const H = struct {
+        fn changed(r: *gtk.Range, b: *Bound(f64)) callconv(.c) void {
+            const v = @round(r.getValue());
+            if (v == b.field.*) return;
+            b.field.* = v;
+            b.changed();
+        }
+    };
+    _ = gtk.Range.signals.value_changed.connect(scale.as(gtk.Range), *Bound(f64), &H.changed, bound, .{});
+}
+
+/// The three sliders of the tiles' finish, each with the value it starts from.
+const IconFinish = struct {
+    sliders: [3]?FinishSlider = @splat(null),
+
+    fn reset(_: *gtk.Button, f: *IconFinish) callconv(.c) void {
+        for (f.sliders) |s| if (s) |slider| slider.scale.as(gtk.Range).setValue(slider.default);
+    }
+};
+
+const FinishSlider = struct { scale: *gtk.Scale, default: f64 };
+
+/// A slider from 0 to `max` for one part of the finish, kept as a share: 22 is 0.22.
+fn finishRow(ctx: *Ctx, g: *adw.PreferencesGroup, title: [:0]const u8, comptime field: []const u8, max: f64) ?FinishSlider {
+    const row = adw.ActionRow.new();
+    row.as(adw.PreferencesRow).setTitle(title.ptr);
+    const scale = gtk.Scale.newWithRange(.horizontal, 0, max, 1);
+    scale.setDrawValue(1);
+    scale.setDigits(0);
+    scale.setValuePos(.left);
+    scale.as(gtk.Widget).setSizeRequest(220, -1);
+    scale.as(gtk.Widget).setValign(.center);
+    scale.as(gtk.Range).setValue(@round(@field(settings.current, field) * 100));
+    row.addSuffix(scale.as(gtk.Widget));
+    g.add(row.as(gtk.Widget));
+    const bound = ctx.keep(Bound(f64){ .ctx = ctx, .field = &@field(settings.current, field), .after = App.iconsChanged }) orelse return null;
+    const H = struct {
+        fn changed(r: *gtk.Range, b: *Bound(f64)) callconv(.c) void {
+            const v = r.getValue() / 100;
+            if (v == b.field.*) return;
+            b.field.* = v;
+            b.changed();
+        }
+    };
+    _ = gtk.Range.signals.value_changed.connect(scale.as(gtk.Range), *Bound(f64), &H.changed, bound, .{});
+    const default: f64 = comptime std.meta.fieldInfo(settings.Settings, @field(std.meta.FieldEnum(settings.Settings), field)).attrs.defaultValue(f64).?;
+    return .{ .scale = scale, .default = @round(default * 100) };
+}
+
+/// The terminal themes as cards in rows and columns, as many to a row as fit: following the
+/// host, the built-in ones, then the custom ones and any theme file in use. Each card is a
+/// small picture of the theme: its background, text, a folder in its blue, its cursor and
+/// its colors.
+fn themeGrid(ctx: *Ctx, p: *adw.PreferencesPage) void {
+    const g = group(p, "Terminal Theme");
+    const flow = gtk.FlowBox.new();
+    flow.setSelectionMode(.none);
+    flow.setHomogeneous(1);
+    flow.setMinChildrenPerLine(2);
+    flow.setMaxChildrenPerLine(4);
+    flow.setColumnSpacing(6);
+    flow.setRowSpacing(6);
+    flow.as(gtk.Widget).addCssClass("theme-grid");
+    plainRow(g, flow.as(gtk.Widget));
+    var first: ?*gtk.ToggleButton = null;
+    themeCard(ctx, flow, &first, "Follow host", "");
+    for (&themes.builtins) |*t| themeCard(ctx, flow, &first, t.name, t.name);
+    var custom: std.ArrayList([:0]u8) = .empty;
+    defer {
+        for (custom.items) |c| gpa.free(c);
+        custom.deinit(gpa);
+    }
+    theme_editor.list(&custom);
+    var listed = !std.mem.startsWith(u8, settings.current.theme, "file:");
+    for (custom.items) |path| {
+        var buf: [1100]u8 = undefined;
+        const value = std.fmt.bufPrint(&buf, "file:{s}", .{path}) catch continue;
+        if (std.mem.eql(u8, value, settings.current.theme)) listed = true;
+        themeCard(ctx, flow, &first, std.fs.path.stem(path), value);
+    }
+    // A theme file from elsewhere, such as an imported one, while it is the one in use.
+    if (!listed) themeCard(ctx, flow, &first, std.fs.path.stem(settings.current.theme["file:".len..]), settings.current.theme);
+}
+
+fn themeCard(ctx: *Ctx, flow: *gtk.FlowBox, first: *?*gtk.ToggleButton, title: []const u8, value: []const u8) void {
+    const pick = ctx.keep(ThemePick{ .ctx = ctx, .value = ctx.al().dupeSentinel(u8, value, 0) catch return, .colors = themes.resolve(value) }) orelse return;
+    const b = gtk.ToggleButton.new();
+    const column = gtk.Box.new(.vertical, 6);
+    const picture = gtk.DrawingArea.new();
+    picture.setContentWidth(theme_card_w);
+    picture.setContentHeight(theme_card_h);
+    picture.as(gtk.Widget).setHalign(.center);
+    picture.setDrawFunc(&drawThemeCard, pick, null);
+    column.append(picture.as(gtk.Widget));
+    const name = gtk.Label.new(null);
+    if (ctx.al().dupeSentinel(u8, title, 0)) |z| name.setText(z.ptr) else |_| {}
+    name.setEllipsize(.end);
+    name.setMaxWidthChars(13);
+    column.append(name.as(gtk.Widget));
+    b.as(gtk.Button).setChild(column.as(gtk.Widget));
+    b.as(gtk.Widget).addCssClass("pick-card");
+    b.as(gtk.Widget).addCssClass("flat");
+    if (first.*) |f| b.setGroup(f) else first.* = b;
+    b.setActive(@intFromBool(std.mem.eql(u8, settings.current.theme, value)));
+    _ = gtk.ToggleButton.signals.toggled.connect(b, *ThemePick, &themePicked, pick, .{});
+    flow.insert(b.as(gtk.Widget), -1);
+    // The card is what takes the keyboard, not the cell the grid wraps it in.
+    if (b.as(gtk.Widget).getParent()) |cell| cell.setFocusable(0);
+}
+
+fn themePicked(b: *gtk.ToggleButton, pick: *ThemePick) callconv(.c) void {
+    if (b.getActive() == 0 or std.mem.eql(u8, settings.current.theme, pick.value)) return;
     settings.setString(&settings.current.theme, pick.value);
-    for (pick.ctx.theme_checks.items) |c| c.check.setVisible(@intFromBool(c == pick));
     pick.ctx.app.themeChanged();
     redrawArt(pick.ctx);
 }
 
-fn drawSwatch(_: *gtk.DrawingArea, cr: *cairo.Context, w: c_int, h: c_int, data: ?*anyopaque) callconv(.c) void {
-    const t: *const themes.Theme = @ptrCast(@alignCast(data.?));
-    const fw: f64 = @floatFromInt(w);
-    const fh: f64 = @floatFromInt(h);
-    setRgb(cr, t.bg);
-    cr.rectangle(0, 0, fw, fh);
+const theme_card_w = 116;
+const theme_card_h = 62;
+
+fn drawThemeCard(area: *gtk.DrawingArea, cr: *cairo.Context, _: c_int, _: c_int, data: ?*anyopaque) callconv(.c) void {
+    const pick: *const ThemePick = @ptrCast(@alignCast(data.?));
+    const widget = area.as(gtk.Widget);
+    if (pick.colors) |c| return themeFace(cr, widget, c);
+    // Following the host has no colors of its own: a dark terminal on one side of a slanted
+    // line and a light one on the other.
+    const dark = themes.colorsOf(.{ .name = "", .bg = 0x1d1d21, .fg = 0xe6e6e6, .cursor = 0xe6e6e6, .ansi = .{ 0x2a2a2e, 0xff6b6b, 0x7bd88f, 0xf5c065, 0x6ea8fe, 0xc79bf2, 0x5fd1c9, 0xd0d0d6, 0x6c6c75, 0xff6b6b, 0x7bd88f, 0xf5c065, 0x6ea8fe, 0xc79bf2, 0x5fd1c9, 0xffffff } });
+    const light = themes.colorsOf(.{ .name = "", .bg = 0xf4f4f6, .fg = 0x2a2a2e, .cursor = 0x2a2a2e, .ansi = .{ 0x2a2a2e, 0xd64545, 0x2f9e55, 0xb7791f, 0x2f6fdd, 0x8e57c9, 0x1f8f88, 0xb8b8c0, 0x6c6c75, 0xd64545, 0x2f9e55, 0xb7791f, 0x2f6fdd, 0x8e57c9, 0x1f8f88, 0xffffff } });
+    themeFace(cr, widget, dark);
+    const w: f64 = theme_card_w;
+    const h: f64 = theme_card_h;
+    cr.save();
+    cr.moveTo(w * 0.62, 0);
+    cr.lineTo(w, 0);
+    cr.lineTo(w, h);
+    cr.lineTo(w * 0.38, h);
+    cr.closePath();
+    cr.clip();
+    themeFace(cr, widget, light);
+    cr.restore();
+}
+
+/// A theme in miniature: "Aa" in its text color on its background, a folder's name on a chip
+/// of its blue, its cursor, and its first eight colors as dots.
+fn themeFace(cr: *cairo.Context, widget: *gtk.Widget, c: @import("../rex/stream.zig").Colors) void {
+    const w: f64 = theme_card_w;
+    const h: f64 = theme_card_h;
+    const palette = c.palette orelse @import("../rex/stream.zig").builtin_palette;
+    const fg = c.fg & 0xffffff;
+    const blue = palette[4] & 0xffffff;
+    setRgb(cr, c.bg & 0xffffff);
+    draw_util.roundRect(cr, 0, 0, w, h, 9);
+    cr.fill();
+    const ink = Rgb.of(fg);
+    cr.setSourceRgba(ink.r, ink.g, ink.b, 0.14);
+    cr.setLineWidth(1);
+    draw_util.roundRect(cr, 0.5, 0.5, w - 1, h - 1, 8.5);
+    cr.stroke();
+
+    setRgb(cr, fg);
+    themeText(cr, widget, "<span weight='600' size='12pt'>Aa</span>", 11, 7);
+    const tint = Rgb.of(blue);
+    cr.setSourceRgba(tint.r, tint.g, tint.b, 0.3);
+    draw_util.roundRect(cr, 47, 8, 30, 22, 5);
+    cr.fill();
+    setRgb(cr, fg);
+    themeText(cr, widget, "<span font_family='monospace' weight='600' size='10pt'>~/</span>", 54, 10);
+    setRgb(cr, (if (c.cursor != 0) c.cursor else c.fg) & 0xffffff);
+    draw_util.roundRect(cr, 85, 8, 12, 22, 3.5);
     cr.fill();
     for (0..8) |i| {
-        setRgb(cr, t.ansi[i + 1 - @intFromBool(i == 7) * 1]);
-        cr.arc(10 + @as(f64, @floatFromInt(i)) * 13, fh / 2, 4.5, 0, 2 * std.math.pi);
+        setRgb(cr, palette[i + 1] & 0xffffff);
+        cr.arc(13 + @as(f64, @floatFromInt(i)) * 12.8, h - 13, 4.2, 0, 2 * std.math.pi);
         cr.fill();
     }
+}
+
+fn themeText(cr: *cairo.Context, widget: *gtk.Widget, markup: [:0]const u8, x: f64, y: f64) void {
+    const layout = widget.createPangoLayout(null);
+    defer layout.as(gobject.Object).unref();
+    layout.setMarkup(markup.ptr, -1);
+    cr.moveTo(x, y);
+    @import("pangocairo").showLayout(cr, layout);
 }
 
 fn setRgb(cr: *cairo.Context, c: u32) void {
@@ -1032,44 +1208,43 @@ fn terminalPage(ctx: *Ctx) *gtk.Widget {
     const g = group(p, "Typography");
     sampleRow(ctx, g, .typography);
     fontRows(ctx, g);
-    numberRow(ctx, g, "Line height", "Row height as a multiple of the font's own", &settings.current.line_height, 0.8, 2, 0.05, 2, App.fontChanged);
-    numberRow(ctx, g, "Letter spacing", "Extra pixels between characters", &settings.current.letter_spacing, -2, 6, 0.5, 1, App.fontChanged);
-    switchRow(ctx, g, "Font ligatures", "Join character pairs such as => when the font has them", &settings.current.ligatures, App.terminalChanged);
+    numberRow(ctx, g, "Line height", &settings.current.line_height, 0.8, 2, 0.05, 2, App.fontChanged);
+    numberRow(ctx, g, "Letter spacing", &settings.current.letter_spacing, -2, 6, 0.5, 1, App.fontChanged);
+    switchRow(ctx, g, "Font ligatures", &settings.current.ligatures, App.terminalChanged);
     featuresRow(ctx, g);
-    switchRow(ctx, g, "Font smoothing", "Off draws glyphs without antialiasing, for pixel fonts", &settings.current.font_smoothing, App.terminalChanged);
+    switchRow(ctx, g, "Font smoothing", &settings.current.font_smoothing, App.terminalChanged);
     segments(ctx, g, "Bold and italic", settings.BoldItalic, &settings.current.bold_italic, &.{ "Own Faces", "Regular" }, App.terminalChanged);
     styleFontRows(ctx, g);
 
     const padding = group(p, "Padding");
-    numberRow(ctx, padding, "Horizontal padding", "Points left and right of the text", &settings.current.pad_x, 0, 40, 1, 0, App.terminalChanged);
-    numberRow(ctx, padding, "Vertical padding", "Points above and below the text", &settings.current.pad_y, 0, 40, 1, 0, App.terminalChanged);
+    numberRow(ctx, padding, "Horizontal padding", &settings.current.pad_x, 0, 40, 1, 0, App.terminalChanged);
+    numberRow(ctx, padding, "Vertical padding", &settings.current.pad_y, 0, 40, 1, 0, App.terminalChanged);
     segments(ctx, padding, "Padding color", settings.PaddingColor, &settings.current.padding_color, &.{ "Terminal", "Theme" }, App.terminalChanged);
 
     const c = group(p, "Cursor");
     sampleRow(ctx, c, .cursor);
     segments(ctx, c, "Cursor style", settings.CursorStyle, &settings.current.cursor_style, &.{ "Program", "Block", "Bar", "Underline" }, App.redrawAll);
-    numberRow(ctx, c, "Bar width", "In pixels, for the bar and underline cursors. The cursor takes the theme's accent color", &settings.current.cursor_width, 1, 6, 0.5, 1, App.redrawAll);
-    switchRow(ctx, c, "Blink", "In the pane with the keyboard", &settings.current.cursor_blink, App.redrawAll);
-    numberRow(ctx, c, "Blink interval", "Milliseconds between blinks", &settings.current.cursor_blink_ms, 200, 2000, 50, 0, App.terminalChanged);
-    switchRow(ctx, c, "Cursor in other panes", "An outline where the cursor is in panes without the keyboard", &settings.current.inactive_cursor, App.redrawAll);
-    colorPicker(ctx, c, "Cursor text color", "The character under a block cursor", &settings.current.cursor_text_color, "Default", App.redrawAllPub);
+    numberRow(ctx, c, "Bar width", &settings.current.cursor_width, 1, 6, 0.5, 1, App.redrawAll);
+    switchRow(ctx, c, "Blink", &settings.current.cursor_blink, App.redrawAll);
+    numberRow(ctx, c, "Blink interval", &settings.current.cursor_blink_ms, 200, 2000, 50, 0, App.terminalChanged);
+    switchRow(ctx, c, "Cursor in other panes", &settings.current.inactive_cursor, App.redrawAll);
+    colorPicker(ctx, c, "Cursor text color", &settings.current.cursor_text_color, "Default", App.redrawAllPub);
 
     const sel = group(p, "Selection");
     sampleRow(ctx, sel, .selection);
-    colorPicker(ctx, sel, "Background", "Selected text swaps its colors unless one is picked", &settings.current.selection_bg, "Theme", App.redrawAllPub);
-    colorPicker(ctx, sel, "Foreground", null, &settings.current.selection_fg, "Theme", App.redrawAllPub);
-    switchRow(ctx, sel, "Rounded corners", "Every corner of a selection's outline, so one over several lines reads as one shape", &settings.current.rounded_selection, App.redrawAllPub);
-    numberRow(ctx, sel, "Corner radius", "How round those corners are, in points", &settings.current.selection_radius, 1, 16, 1, 0, App.redrawAllPub);
+    colorPicker(ctx, sel, "Background", &settings.current.selection_bg, "Theme", App.redrawAllPub);
+    colorPicker(ctx, sel, "Foreground", &settings.current.selection_fg, "Theme", App.redrawAllPub);
+    switchRow(ctx, sel, "Rounded corners", &settings.current.rounded_selection, App.redrawAllPub);
+    numberRow(ctx, sel, "Corner radius", &settings.current.selection_radius, 1, 16, 1, 0, App.redrawAllPub);
     const colors = group(p, "Colors and Bell");
-    switchRow(ctx, colors, "Improve text contrast", "Adjust text that would be hard to read against its background", &settings.current.improve_contrast, App.redrawAll);
-    switchRow(ctx, colors, "Extended theme palette", "Make colors 16 to 255 from the theme's own colors", &settings.current.extended_palette, App.terminalChanged);
-    switchRow(ctx, colors, "Flash on bell", "Briefly light up a pane when its program rings the bell", &settings.current.visual_bell, null);
+    switchRow(ctx, colors, "Improve text contrast", &settings.current.improve_contrast, App.redrawAll);
+    switchRow(ctx, colors, "Extended theme palette", &settings.current.extended_palette, App.terminalChanged);
+    switchRow(ctx, colors, "Flash on bell", &settings.current.visual_bell, null);
     const paste = group(p, "Copy and Paste");
-    switchRow(ctx, paste, "Animation on copy", "The copied text lifts and a glint runs across it", &settings.current.copy_animation, null);
-    switchRow(ctx, paste, "Copy on select", "Selected text goes straight to the clipboard. Programs that handle the mouse themselves, such as Claude Code, copy their own selections", &settings.current.copy_on_select, null);
-    switchRow(ctx, paste, "Ask before pasting several lines", "Unless the program knows it's a paste, each line could run as a command", &settings.current.paste_warning, null);
+    switchRow(ctx, paste, "Animation on copy", &settings.current.copy_animation, null);
+    switchRow(ctx, paste, "Copy on select", &settings.current.copy_on_select, null);
+    switchRow(ctx, paste, "Ask before pasting several lines", &settings.current.paste_warning, null);
     const files = group(p, "Files");
-    files.setDescription("Ctrl+click on a file's path shows a peek of it. Enter there opens the file in a new pane to the right, and Shift+Enter in a new window, by typing this command at its shell; {path} and {line} are filled in");
     const editor = adw.EntryRow.new();
     editor.as(adw.PreferencesRow).setTitle("Editor command");
     if (gpa.dupeSentinel(u8, settings.current.editor_command, 0)) |current| {
@@ -1183,7 +1358,6 @@ fn styleFontRows(ctx: *Ctx, g: *adw.PreferencesGroup) void {
     const st = &settings.current;
     const row = adw.ExpanderRow.new();
     row.as(adw.PreferencesRow).setTitle("Custom bold and italic fonts");
-    row.setSubtitle("Off, the font above draws every style");
     row.setShowEnableSwitch(1);
     row.setEnableExpansion(@intFromBool(st.custom_style_fonts));
     g.add(row.as(gtk.Widget));
@@ -1297,7 +1471,7 @@ fn fontChanged(ctx: *Ctx) void {
 fn shortcutsPage(ctx: *Ctx) *gtk.Widget {
     const p = page();
     const hint_group = group(p, "Key Hints");
-    switchRow(ctx, hint_group, "Show key sequence hints", "After a prefix such as ctrl+a, list the keys that can follow", &settings.current.key_hints, null);
+    switchRow(ctx, hint_group, "Show key sequence hints", &settings.current.key_hints, null);
     shortcuts.build(ctx.app, p, &ctx.shortcuts_page);
     return p.as(gtk.Widget);
 }
@@ -1308,14 +1482,14 @@ fn notificationsPage(ctx: *Ctx) *gtk.Widget {
     const p = page();
     const st = &settings.current;
     const g = group(p, "Program Activity");
-    switchRow(ctx, g, "Show system notifications", "Only while you're looking elsewhere", &st.alerts, null);
-    switchRow(ctx, g, "Play sounds", null, &st.sound, null);
+    switchRow(ctx, g, "Show system notifications", &st.alerts, null);
+    switchRow(ctx, g, "Play sounds", &st.sound, null);
     const which = group(p, "Notify When");
-    statusSwitch(ctx, which, .blocked, "Blocked", "A program needs your permission, an answer or a password", &st.alert_blocked);
-    statusSwitch(ctx, which, .failed, "Error", "A program failed", &st.alert_error);
-    statusSwitch(ctx, which, .done, "Done", "A program finished", &st.alert_done);
+    statusSwitch(ctx, which, .blocked, "Blocked", &st.alert_blocked);
+    statusSwitch(ctx, which, .failed, "Error", &st.alert_error);
+    statusSwitch(ctx, which, .done, "Done", &st.alert_done);
     const sys = group(p, "Terminal Notifications");
-    switchRow(ctx, sys, "Notifications from programs", "Programs can send notifications with OSC 9 or OSC 777", &st.terminal_notifications, null);
+    switchRow(ctx, sys, "Notifications from programs", &st.terminal_notifications, null);
     return p.as(gtk.Widget);
 }
 
@@ -1325,10 +1499,10 @@ fn developerPage(ctx: *Ctx) *gtk.Widget {
     const p = page();
     const st = &settings.current;
     const views = group(p, "Views");
-    switchRow(ctx, views, "Agent board", "Programs sorted into Idle, Running, Attention and Done", &st.agent_board, App.viewsChanged);
-    switchRow(ctx, views, "Overview", "Every tab at once, in a grid", &st.overview, App.viewsChanged);
+    switchRow(ctx, views, "Agent board", &st.agent_board, App.viewsChanged);
+    switchRow(ctx, views, "Overview", &st.overview, App.viewsChanged);
     const experiments = group(p, "Experiments");
-    switchRow(ctx, experiments, "Smooth scrolling in full-screen programs", "Text glides between the steps a program such as pi or Neovim scrolls by", &st.program_scroll_glide, App.redrawAllPub);
+    switchRow(ctx, experiments, "Smooth scrolling in full-screen programs", &st.program_scroll_glide, App.redrawAllPub);
     return p.as(gtk.Widget);
 }
 
@@ -1336,28 +1510,135 @@ fn developerPage(ctx: *Ctx) *gtk.Widget {
 
 const HostRow = struct { ctx: *Ctx, index: usize };
 
+/// A saved host's row, which opens to change its name and icon. It finds the host by its
+/// address, which stays the same while the host is renamed.
+const HostEdit = struct {
+    ctx: *Ctx,
+    url: [:0]const u8,
+    row: *adw.ExpanderRow,
+    /// Holds the icon at the row's start, which is swapped for another when one is picked.
+    icon_slot: *gtk.Box,
+};
+
+const IconPick = struct { edit: *HostEdit, icon: settings.HostIcon };
+
+const host_icon_names = [_][:0]const u8{ "Laptop", "Desktop", "Server", "Cloud", "Storage", "Dev Board", "Router", "Phone", "Home", "Work", "Gaming", "Lab" };
+
+comptime {
+    std.debug.assert(host_icon_names.len == std.enums.values(settings.HostIcon).len);
+}
+
+/// The row for one saved host: its icon, name and address, with its name and icon to edit
+/// when it is opened.
+fn hostRow(ctx: *Ctx, g: *adw.PreferencesGroup, h: settings.Host, index: usize) void {
+    const row = adw.ExpanderRow.new();
+    if (gpa.dupeSentinel(u8, h.label, 0)) |z| {
+        defer gpa.free(z);
+        row.as(adw.PreferencesRow).setTitle(z.ptr);
+    } else |_| {}
+    if (gpa.dupeSentinel(u8, h.url, 0)) |z| {
+        defer gpa.free(z);
+        row.setSubtitle(z.ptr);
+    } else |_| {}
+    const slot = gtk.Box.new(.horizontal, 0);
+    slot.as(gtk.Widget).setValign(.center);
+    slot.append(icons.image(icons.host(h.shownIcon()), 18));
+    row.addPrefix(slot.as(gtk.Widget));
+    const remove = gtk.Button.newWithLabel("Remove");
+    remove.as(gtk.Widget).setValign(.center);
+    remove.as(gtk.Widget).addCssClass("destructive-action");
+    row.addSuffix(remove.as(gtk.Widget));
+    g.add(row.as(gtk.Widget));
+    if (ctx.keep(HostRow{ .ctx = ctx, .index = index })) |hr| {
+        _ = gtk.Button.signals.clicked.connect(remove, *HostRow, &removeHost, hr, .{});
+    }
+    const url = ctx.al().dupeSentinel(u8, h.url, 0) catch return;
+    const edit = ctx.keep(HostEdit{ .ctx = ctx, .url = url, .row = row, .icon_slot = slot }) orelse return;
+
+    const name = adw.EntryRow.new();
+    name.as(adw.PreferencesRow).setTitle("Name");
+    if (gpa.dupeSentinel(u8, h.label, 0)) |z| {
+        defer gpa.free(z);
+        name.as(gtk.Editable).setText(z.ptr);
+    } else |_| {}
+    name.setShowApplyButton(1);
+    _ = adw.EntryRow.signals.apply.connect(name, *HostEdit, &hostNameApplied, edit, .{});
+    row.addRow(name.as(gtk.Widget));
+
+    const column = gtk.Box.new(.vertical, 8);
+    column.as(gtk.Widget).addCssClass("settings-cards");
+    const heading = gtk.Label.new("Icon");
+    heading.setXalign(0);
+    heading.as(gtk.Widget).addCssClass("settings-cards-title");
+    column.append(heading.as(gtk.Widget));
+    // Two even rows of six, each icon with its name under it, lit while it is the one shown.
+    var strip: *gtk.Box = undefined;
+    var first: ?*gtk.ToggleButton = null;
+    for (std.enums.values(settings.HostIcon), host_icon_names, 0..) |icon, label, i| {
+        if (i % 6 == 0) {
+            strip = gtk.Box.new(.horizontal, 8);
+            strip.setHomogeneous(1);
+            column.append(strip.as(gtk.Widget));
+        }
+        const b = gtk.ToggleButton.new();
+        const card = gtk.Box.new(.vertical, 4);
+        card.append(icons.image(icons.host(icon), 22));
+        const caption = gtk.Label.new(label.ptr);
+        caption.setEllipsize(.end);
+        card.append(caption.as(gtk.Widget));
+        b.as(gtk.Button).setChild(card.as(gtk.Widget));
+        b.as(gtk.Widget).addCssClass("pick-card");
+        b.as(gtk.Widget).addCssClass("host-icon-card");
+        b.as(gtk.Widget).addCssClass("flat");
+        b.as(gtk.Widget).setHexpand(1);
+        if (first) |fb| b.setGroup(fb) else first = b;
+        b.setActive(@intFromBool(h.shownIcon() == icon));
+        strip.append(b.as(gtk.Widget));
+        const pick = ctx.keep(IconPick{ .edit = edit, .icon = icon }) orelse continue;
+        _ = gtk.ToggleButton.signals.toggled.connect(b, *IconPick, &hostIconPicked, pick, .{});
+    }
+    const holder = adw.PreferencesRow.new();
+    holder.as(gtk.ListBoxRow).setActivatable(0);
+    holder.as(gtk.Widget).setFocusable(0);
+    holder.as(gtk.Widget).addCssClass("settings-plain-row");
+    holder.as(gtk.ListBoxRow).setChild(column.as(gtk.Widget));
+    row.addRow(holder.as(gtk.Widget));
+}
+
+fn hostNameApplied(entry: *adw.EntryRow, edit: *HostEdit) callconv(.c) void {
+    if (!settings.renameHost(edit.url, std.mem.span(entry.as(gtk.Editable).getText()))) return;
+    for (settings.current.hosts.items) |h| if (std.mem.eql(u8, h.url, std.mem.trimEnd(u8, edit.url, "/"))) {
+        // An empty name went back to the one made from the address; the entry shows it.
+        if (gpa.dupeSentinel(u8, h.label, 0)) |z| {
+            defer gpa.free(z);
+            edit.row.as(adw.PreferencesRow).setTitle(z.ptr);
+            if (!std.mem.eql(u8, std.mem.span(entry.as(gtk.Editable).getText()), z)) entry.as(gtk.Editable).setText(z.ptr);
+        } else |_| {}
+    };
+    edit.ctx.app.hostEdited(edit.url);
+}
+
+fn hostIconPicked(button: *gtk.ToggleButton, pick: *IconPick) callconv(.c) void {
+    if (button.getActive() == 0) return;
+    const edit = pick.edit;
+    if (!settings.setHostIcon(edit.url, pick.icon)) return;
+    const slot = edit.icon_slot;
+    while (slot.as(gtk.Widget).getFirstChild()) |child| slot.remove(child);
+    slot.append(icons.image(icons.host(pick.icon), 18));
+    edit.ctx.app.hostEdited(edit.url);
+}
+
 fn hostsPage(ctx: *Ctx) *gtk.Widget {
     const p = page();
     const remote = group(p, "Keys, Colors and Links");
-    switchRow(ctx, remote, "Use this computer's keys on remote hosts", "Panes on a remote host answer to the Rex config here instead of that host's own", &settings.current.local_keys, App.remoteOptionsChanged);
-    switchRow(ctx, remote, "Use each remote host's own colors", "Panes on a remote host take that host's terminal colors instead of the theme picked here", &settings.current.remote_colors, App.remoteOptionsChanged);
-    switchRow(ctx, remote, "Open remote links on this computer", "Ctrl+click on a link in a remote host's pane opens it here, rather than leaving it to the program there, which opens it on that host", &settings.current.remote_links_here, null);
+    switchRow(ctx, remote, "Use this computer's keys on remote hosts", &settings.current.local_keys, App.remoteOptionsChanged);
+    switchRow(ctx, remote, "Use each remote host's own colors", &settings.current.remote_colors, App.remoteOptionsChanged);
+    switchRow(ctx, remote, "Open remote links on this computer", &settings.current.remote_links_here, null);
     const g = group(p, "Remote Hosts");
-    for (settings.current.hosts.items, 0..) |h, i| {
-        const row = adw.ActionRow.new();
-        setRowText(row, h.label, h.url);
-        const remove = gtk.Button.newWithLabel("Remove");
-        remove.as(gtk.Widget).setValign(.center);
-        remove.as(gtk.Widget).addCssClass("destructive-action");
-        row.addSuffix(remove.as(gtk.Widget));
-        g.add(row.as(gtk.Widget));
-        const hr = ctx.keep(HostRow{ .ctx = ctx, .index = i }) orelse continue;
-        _ = gtk.Button.signals.clicked.connect(remove, *HostRow, &removeHost, hr, .{});
-    }
+    for (settings.current.hosts.items, 0..) |h, i| hostRow(ctx, g, h, i);
     if (settings.current.hosts.items.len == 0) {
         const row = adw.ActionRow.new();
         row.as(adw.PreferencesRow).setTitle("No saved hosts");
-        row.setSubtitle("Add a Rex HTTP, HTTPS or SSH address to use its sessions here");
         g.add(row.as(gtk.Widget));
     }
     const buttons = gtk.Box.new(.horizontal, 8);

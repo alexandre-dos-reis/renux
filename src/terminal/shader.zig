@@ -30,6 +30,8 @@ var context_failed = false;
 var vao: c_uint = 0;
 /// A see-through pixel, the cursor layer's iChannel0: it has no picture of its own.
 var blank: c_uint = 0;
+/// An opaque white pixel, the picture a pane shader's shape is measured with (`measureShape`).
+var solid: c_uint = 0;
 /// Time 0 for every shader, so a shader built again keeps the same clock.
 var started_at: i64 = 0;
 
@@ -210,6 +212,9 @@ pub const Pane = struct {
     input: c_uint = 0,
     input_w: c_int = 0,
     input_h: c_int = 0,
+    /// The picture with the cursor shader's effect drawn on it, for the pane's shader to take
+    /// in place of `input` (`drawOutput`).
+    with_cursor: c_uint = 0,
     fbo: c_uint = 0,
     /// The picture's size in the pane's own points, and the screen's scale.
     width: f32 = 0,
@@ -228,13 +233,18 @@ pub const Pane = struct {
     cursor_changed_at: f32 = 0,
     focused: bool = false,
     focused_at: f32 = 0,
+    /// Where the shader leaves the pane's glass, for the desktop's blur to follow.
+    shape: Shape = .{},
 
     /// Frees the pane's textures, such as when it closes.
     pub fn deinit(p: *Pane) void {
+        p.shape.rows.deinit(gpa);
+        p.shape = .{};
         if (p.input == 0 and p.fbo == 0) return;
         const ctx = context orelse return;
         ctx.makeCurrent();
         if (p.input != 0) gl.epoxy_glDeleteTextures.?(1, &p.input);
+        if (p.with_cursor != 0) gl.epoxy_glDeleteTextures.?(1, &p.with_cursor);
         if (p.fbo != 0) gl.epoxy_glDeleteFramebuffers.?(1, &p.fbo);
         p.* = .{};
         gdk.GLContext.clearCurrent();
@@ -531,6 +541,9 @@ pub fn updateInput(p: *Pane, widget: *gtk.Widget, node: *gsk.RenderNode) bool {
     gl.epoxy_glBindTexture.?(gl.GL_TEXTURE_2D, p.input);
     gl.epoxy_glPixelStorei.?(gl.GL_UNPACK_ROW_LENGTH, @intCast(stride / 4));
     if (p.input_w != pw or p.input_h != ph) {
+        // The picture with the cursor on it is made again at the new size.
+        if (p.with_cursor != 0) gl.epoxy_glDeleteTextures.?(1, &p.with_cursor);
+        p.with_cursor = 0;
         gl.epoxy_glTexParameteri.?(gl.GL_TEXTURE_2D, gl.GL_TEXTURE_MIN_FILTER, gl.GL_LINEAR);
         gl.epoxy_glTexParameteri.?(gl.GL_TEXTURE_2D, gl.GL_TEXTURE_MAG_FILTER, gl.GL_LINEAR);
         gl.epoxy_glTexParameteri.?(gl.GL_TEXTURE_2D, gl.GL_TEXTURE_WRAP_S, gl.GL_CLAMP_TO_EDGE);
@@ -546,6 +559,53 @@ pub fn updateInput(p: *Pane, widget: *gtk.Widget, node: *gsk.RenderNode) bool {
     return true;
 }
 
+/// Whether the cursor shader draws in the panes' pictures, under their shader, rather than on
+/// the window's cursor layer: then a pane's shader bends and tints the cursor as it does the
+/// text, as in Ghostty, where one shader runs after the other. A smear no longer crosses from
+/// one pane to the next.
+pub fn cursorInPanes() bool {
+    return pane.active() and cursor.active();
+}
+
+/// Whether the pane with the keyboard should draw another frame now, for either shader.
+pub fn paneWantsFrames(p: *const Pane) bool {
+    return pane.wantsFrames(p) or (cursorInPanes() and cursor.wantsFrames(p));
+}
+
+/// Runs the cursor shader over the pane's picture into `with_cursor`, and says which picture
+/// the pane's shader is to take: that one, or the picture as it is when there's nothing to draw.
+fn drawCursorInto(p: *Pane, look: *const Look, focused: bool) c_uint {
+    if (!focused or cursor.id == 0 or !cursorInPanes()) return p.input;
+    const pw = p.input_w;
+    const ph = p.input_h;
+    gl.epoxy_glUseProgram.?(cursor.id);
+    // The pane's shader is told the time since its own last frame, not since this one.
+    const last = p.last_us;
+    setUniforms(&cursor, p, pw, ph, p.scale, look, focused);
+    p.last_us = last;
+    if (p.with_cursor == 0) {
+        gl.epoxy_glGenTextures.?(1, &p.with_cursor);
+        gl.epoxy_glBindTexture.?(gl.GL_TEXTURE_2D, p.with_cursor);
+        gl.epoxy_glTexParameteri.?(gl.GL_TEXTURE_2D, gl.GL_TEXTURE_MIN_FILTER, gl.GL_LINEAR);
+        gl.epoxy_glTexParameteri.?(gl.GL_TEXTURE_2D, gl.GL_TEXTURE_MAG_FILTER, gl.GL_LINEAR);
+        gl.epoxy_glTexParameteri.?(gl.GL_TEXTURE_2D, gl.GL_TEXTURE_WRAP_S, gl.GL_CLAMP_TO_EDGE);
+        gl.epoxy_glTexParameteri.?(gl.GL_TEXTURE_2D, gl.GL_TEXTURE_WRAP_T, gl.GL_CLAMP_TO_EDGE);
+        gl.epoxy_glTexImage2D.?(gl.GL_TEXTURE_2D, 0, gl.GL_RGBA8, pw, ph, 0, gl.GL_RGBA, gl.GL_UNSIGNED_BYTE, null);
+    }
+    gl.epoxy_glBindFramebuffer.?(gl.GL_FRAMEBUFFER, p.fbo);
+    gl.epoxy_glFramebufferTexture2D.?(gl.GL_FRAMEBUFFER, gl.GL_COLOR_ATTACHMENT0, gl.GL_TEXTURE_2D, p.with_cursor, 0);
+    gl.epoxy_glViewport.?(0, 0, pw, ph);
+    gl.epoxy_glDisable.?(gl.GL_BLEND);
+    gl.epoxy_glUniform4f.?(cursor.loc.renux_background, 0, 0, 0, 0);
+    gl.epoxy_glUniform2f.?(cursor.loc.renux_origin, 0, 0);
+    gl.epoxy_glActiveTexture.?(gl.GL_TEXTURE0);
+    gl.epoxy_glBindTexture.?(gl.GL_TEXTURE_2D, p.input);
+    gl.epoxy_glBindVertexArray.?(vao);
+    gl.epoxy_glDrawArrays.?(gl.GL_TRIANGLES, 0, 3);
+    gl.epoxy_glBindVertexArray.?(0);
+    return p.with_cursor;
+}
+
 /// Runs the shader over the pane's last picture and draws what it makes into `sn`. Cheap: no
 /// picture is drawn or read back, so a shader that moves with time costs little per frame.
 pub fn drawOutput(p: *Pane, look: *const Look, focused: bool, sn: *gtk.Snapshot) bool {
@@ -555,6 +615,7 @@ pub fn drawOutput(p: *Pane, look: *const Look, focused: bool, sn: *gtk.Snapshot)
     const ph = p.input_h;
     ctx.makeCurrent();
     defer gdk.GLContext.clearCurrent();
+    const source = drawCursorInto(p, look, focused);
 
     // The shader, into a texture of its own that GTK holds until it has shown it.
     var out: c_uint = 0;
@@ -569,14 +630,12 @@ pub fn drawOutput(p: *Pane, look: *const Look, focused: bool, sn: *gtk.Snapshot)
     gl.epoxy_glDisable.?(gl.GL_BLEND);
     gl.epoxy_glUseProgram.?(pane.id);
     setUniforms(&pane, p, pw, ph, p.scale, look, focused);
-    // What the shader leaves see-through gets the pane's own background, as the pane would
-    // have had: a CRT's curve doesn't open a hole to the desktop.
-    const bg = rgba(look.bg, 1);
-    const a = look.bg_alpha;
-    gl.epoxy_glUniform4f.?(pane.loc.renux_background, bg[0] * a, bg[1] * a, bg[2] * a, a);
+    // What the shader leaves see-through stays so: around a CRT's curved glass is the desktop,
+    // and the blur behind the card follows the curve too (`measureShape`).
+    gl.epoxy_glUniform4f.?(pane.loc.renux_background, 0, 0, 0, 0);
     gl.epoxy_glUniform2f.?(pane.loc.renux_origin, 0, 0);
     gl.epoxy_glActiveTexture.?(gl.GL_TEXTURE0);
-    gl.epoxy_glBindTexture.?(gl.GL_TEXTURE_2D, p.input);
+    gl.epoxy_glBindTexture.?(gl.GL_TEXTURE_2D, source);
     gl.epoxy_glBindVertexArray.?(vao);
     gl.epoxy_glDrawArrays.?(gl.GL_TRIANGLES, 0, 3);
     gl.epoxy_glBindVertexArray.?(0);
@@ -606,6 +665,96 @@ pub fn drawOutput(p: *Pane, look: *const Look, focused: bool, sn: *gtk.Snapshot)
     return true;
 }
 
+/// The outline of a pane's glass as its shader draws it, such as a CRT's bulging screen: for
+/// each band of rows from the top, how far in from the left and from the right the glass
+/// starts, in the pane's points. A band the glass doesn't reach at all is null.
+pub const Shape = struct {
+    rows: std.ArrayList(?[2]f32) = .empty,
+    /// How tall each band is, in points.
+    band: f32 = 0,
+    /// The size and shader it was measured for.
+    key: u64 = 0,
+};
+
+/// How many screen pixels each measured band and column spans: the shape is read at half size.
+const shape_step: c_int = 2;
+
+/// Where the pane's shader leaves glass: it is run once over an opaque white picture of the
+/// pane's size, and where it draws nothing, there is no glass. Measured again only when the
+/// pane's size or the shader changes, so the reading back costs nothing on other frames.
+pub fn measureShape(p: *Pane) ?*const Shape {
+    if (pane.id == 0 or p.input == 0) return null;
+    var hasher = std.hash.Wyhash.init(0);
+    hasher.update(std.mem.asBytes(&p.input_w));
+    hasher.update(std.mem.asBytes(&p.input_h));
+    hasher.update(std.mem.asBytes(&pane.hash));
+    const key = hasher.final();
+    if (key == p.shape.key) return &p.shape;
+    const ctx = context orelse return null;
+    const sw = @divTrunc(p.input_w + shape_step - 1, shape_step);
+    const sh = @divTrunc(p.input_h + shape_step - 1, shape_step);
+    if (sw < 1 or sh < 1) return null;
+    const pixels = gpa.alloc(u8, @intCast(sw * sh * 4)) catch return null;
+    defer gpa.free(pixels);
+    ctx.makeCurrent();
+    defer gdk.GLContext.clearCurrent();
+    if (p.fbo == 0) gl.epoxy_glGenFramebuffers.?(1, &p.fbo);
+    if (solid == 0) {
+        const white = [4]u8{ 255, 255, 255, 255 };
+        gl.epoxy_glGenTextures.?(1, &solid);
+        gl.epoxy_glBindTexture.?(gl.GL_TEXTURE_2D, solid);
+        gl.epoxy_glTexParameteri.?(gl.GL_TEXTURE_2D, gl.GL_TEXTURE_MIN_FILTER, gl.GL_NEAREST);
+        gl.epoxy_glTexParameteri.?(gl.GL_TEXTURE_2D, gl.GL_TEXTURE_MAG_FILTER, gl.GL_NEAREST);
+        gl.epoxy_glTexImage2D.?(gl.GL_TEXTURE_2D, 0, gl.GL_RGBA8, 1, 1, 0, gl.GL_RGBA, gl.GL_UNSIGNED_BYTE, &white);
+    }
+    var out: c_uint = 0;
+    gl.epoxy_glGenTextures.?(1, &out);
+    defer gl.epoxy_glDeleteTextures.?(1, &out);
+    gl.epoxy_glBindTexture.?(gl.GL_TEXTURE_2D, out);
+    gl.epoxy_glTexImage2D.?(gl.GL_TEXTURE_2D, 0, gl.GL_RGBA8, sw, sh, 0, gl.GL_RGBA, gl.GL_UNSIGNED_BYTE, null);
+    gl.epoxy_glBindFramebuffer.?(gl.GL_FRAMEBUFFER, p.fbo);
+    gl.epoxy_glFramebufferTexture2D.?(gl.GL_FRAMEBUFFER, gl.GL_COLOR_ATTACHMENT0, gl.GL_TEXTURE_2D, out, 0);
+    gl.epoxy_glViewport.?(0, 0, sw, sh);
+    gl.epoxy_glDisable.?(gl.GL_BLEND);
+    gl.epoxy_glUseProgram.?(pane.id);
+    // A copy takes the uniforms, so the pane's own clock and cursor are as they were.
+    var scratch = p.*;
+    const step_f: f32 = @floatFromInt(shape_step);
+    setUniforms(&pane, &scratch, sw, sh, p.scale / step_f, &.{}, false);
+    gl.epoxy_glUniform4f.?(pane.loc.renux_background, 0, 0, 0, 0);
+    gl.epoxy_glUniform2f.?(pane.loc.renux_origin, 0, 0);
+    gl.epoxy_glActiveTexture.?(gl.GL_TEXTURE0);
+    gl.epoxy_glBindTexture.?(gl.GL_TEXTURE_2D, solid);
+    gl.epoxy_glBindVertexArray.?(vao);
+    gl.epoxy_glDrawArrays.?(gl.GL_TRIANGLES, 0, 3);
+    gl.epoxy_glBindVertexArray.?(0);
+    gl.epoxy_glPixelStorei.?(gl.GL_PACK_ALIGNMENT, 4);
+    gl.epoxy_glReadPixels.?(0, 0, sw, sh, gl.GL_RGBA, gl.GL_UNSIGNED_BYTE, pixels.ptr);
+    gl.epoxy_glBindFramebuffer.?(gl.GL_FRAMEBUFFER, 0);
+
+    // OpenGL's rows are bottom up; the shape's are top down.
+    const shape = &p.shape;
+    shape.rows.clearRetainingCapacity();
+    const w: usize = @intCast(sw);
+    const per_px = step_f / p.scale;
+    var row: usize = @intCast(sh);
+    while (row > 0) {
+        row -= 1;
+        const line = pixels[row * w * 4 ..][0 .. w * 4];
+        var first: ?usize = null;
+        var last: usize = 0;
+        for (0..w) |x| if (line[x * 4 + 3] > 8) {
+            if (first == null) first = x;
+            last = x;
+        };
+        const inset: ?[2]f32 = if (first) |f| .{ @as(f32, @floatFromInt(f)) * per_px, @as(f32, @floatFromInt(w - 1 - last)) * per_px } else null;
+        shape.rows.append(gpa, inset) catch return null;
+    }
+    shape.band = per_px;
+    shape.key = key;
+    return shape;
+}
+
 /// An output texture and its fence, freed once GTK has shown it.
 const Held = struct {
     texture: c_uint,
@@ -624,8 +773,8 @@ const Held = struct {
 
 /// The window's one cursor, drawn by the cursor shader over everything. `look.cursor` is in
 /// the layer's own points; `width` and `height` are the layer's size. Only the region around the
-/// cursor, where it is and where it was, is drawn, so this costs little, and nothing at all once
-/// a shader that follows the cursor's moves has settled.
+/// cursor, where it is and where it was, is drawn, so this costs little. A shader that follows
+/// the cursor's moves is still drawn once it has settled: some, such as a lantern's light, stay.
 pub fn drawCursor(s: *Pane, width: f32, height: f32, scale: f32, look: *const Look, sn: *gtk.Snapshot) void {
     if (cursor.id == 0) return;
     const ctx = context orelse return;
@@ -645,7 +794,6 @@ pub fn drawCursor(s: *Pane, width: f32, height: f32, scale: f32, look: *const Lo
     }
     gl.epoxy_glUseProgram.?(cursor.id);
     setUniforms(&cursor, s, pw, ph, scale, look, true);
-    if (cursor.follows_changes and !cursor.wantsFrames(s)) return;
 
     // Where it is and where it was, with room around for what's drawn beside it.
     const cur = s.current_cursor;

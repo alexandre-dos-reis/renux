@@ -6,6 +6,9 @@ const std = @import("std");
 const gtk = @import("gtk");
 const gobject = @import("gobject");
 const glib = @import("glib");
+const gdk = @import("gdk");
+const graphene = @import("graphene");
+const wayland = @import("../platform/wayland.zig");
 const app_mod = @import("../app/app.zig");
 const settings = @import("../settings/settings.zig");
 const blockicon = @import("../icons/blockicon.zig");
@@ -63,9 +66,17 @@ pub const Board = struct {
     revealer: *gtk.Revealer,
     lists: [4]*gtk.Box = undefined,
     counts: [4]*gtk.Label = undefined,
-    heading: *gtk.Widget = undefined,
-    /// All, By Session and By Host, in the order of `settings.Grouping`.
-    group_buttons: [3]*gtk.ToggleButton = undefined,
+    /// The four columns side by side, with a divider to drag in each gap between them.
+    columns: *gtk.Widget = undefined,
+    column_cards: [4]*gtk.Widget = undefined,
+    /// The line shown on a divider under the pointer or being dragged, and which divider.
+    line: *gtk.Widget = undefined,
+    line_at: usize = 0,
+    /// The divider being dragged, and where its column edge was when the drag began.
+    resizing: ?usize = null,
+    drag_from: f64 = 0,
+    /// Where each column was last put, left edge and width, for the dividers between them.
+    placed: [4][2]f64 = @splat(.{ 0, 0 }),
     empties: [4]*gtk.Widget = undefined,
     /// What each column's list holds now, as a hash of its rows in order, so a list is only
     /// laid out again when its rows or their order change.
@@ -89,35 +100,14 @@ pub const Board = struct {
         page.as(gtk.Widget).addCssClass("board");
         page.as(gtk.Widget).setFocusable(1);
         b.page = page.as(gtk.Widget);
-        const head = gtk.Box.new(.horizontal, 8);
-        const title = gtk.Label.new("Agents");
-        title.as(gtk.Widget).addCssClass("board-title");
-        title.setXalign(0);
-        title.as(gtk.Widget).setHexpand(1);
-        head.append(title.as(gtk.Widget));
-        b.heading = title.as(gtk.Widget);
-        // All cards in one run per column, or under the name of the session or host each is in.
-        const by = gtk.Box.new(.horizontal, 0);
-        by.as(gtk.Widget).addCssClass("linked");
-        by.as(gtk.Widget).addCssClass("board-grouping");
-        by.as(gtk.Widget).setValign(.center);
-        for (&b.group_buttons, [_][:0]const u8{ "All", "By Session", "By Host" }, 0..) |*slot, name, i| {
-            const button = gtk.ToggleButton.newWithLabel(name.ptr);
-            if (i > 0) button.setGroup(b.group_buttons[0]);
-            if (i == @backingInt(settings.current.board_grouping)) button.setActive(1);
-            by.append(button.as(gtk.Widget));
-            _ = gtk.ToggleButton.signals.toggled.connect(button, *Board, &groupingToggled, b, .{});
-            slot.* = button;
-        }
-        head.append(by.as(gtk.Widget));
-        const close = icons.button(.close, "Back to the panes", null);
-        _ = gtk.Button.signals.clicked.connect(close, *Board, &closeClicked, b, .{});
-        head.append(close.as(gtk.Widget));
-        page.append(head.as(gtk.Widget));
 
-        const columns = gtk.Box.new(.horizontal, 10);
-        columns.setHomogeneous(1);
-        columns.as(gtk.Widget).setVexpand(1);
+        // The columns are as wide as their dividers say, which a box can't do, so it gets a
+        // layout of its own.
+        const columns = gtk.Box.new(.horizontal, 0);
+        b.columns = columns.as(gtk.Widget);
+        b.columns.setLayoutManager(gtk.CustomLayout.new(null, &measureColumns, &allocateColumns).as(gtk.LayoutManager));
+        gobject.Object.setData(b.columns.as(gobject.Object), "renux-board", b);
+        b.columns.setVexpand(1);
         inline for (comptime std.enums.values(Column), 0..) |col, i| {
             const column = gtk.Box.new(.vertical, 8);
             column.as(gtk.Widget).addCssClass("board-column");
@@ -132,6 +122,7 @@ pub const Board = struct {
             const name = gtk.Label.new(column_names[i].ptr);
             name.as(gtk.Widget).addCssClass("board-column-title");
             name.setXalign(0);
+            name.setEllipsize(.end);
             name.as(gtk.Widget).setHexpand(1);
             top.append(name.as(gtk.Widget));
             b.counts[i] = gtk.Label.new("0");
@@ -141,6 +132,9 @@ pub const Board = struct {
 
             const empty = gtk.Label.new(column_empty[i].ptr);
             empty.as(gtk.Widget).addCssClass("board-empty");
+            // On more lines in a narrow column, which is then no wider for it.
+            empty.setWrap(1);
+            empty.setJustify(.center);
             b.empties[i] = empty.as(gtk.Widget);
             b.lists[i] = gtk.Box.new(.vertical, 8);
             const inner = gtk.Box.new(.vertical, 0);
@@ -152,18 +146,31 @@ pub const Board = struct {
             scroller.setChild(inner.as(gtk.Widget));
             column.append(scroller.as(gtk.Widget));
             columns.append(column.as(gtk.Widget));
+            b.column_cards[i] = column.as(gtk.Widget);
         }
+        // A line between two columns while the pointer is on their divider or dragging it, as
+        // between two panes.
+        const line = gtk.Box.new(.horizontal, 0);
+        line.as(gtk.Widget).addCssClass("divider-line");
+        line.as(gtk.Widget).setCanTarget(0);
+        columns.append(line.as(gtk.Widget));
+        b.line = line.as(gtk.Widget);
+        const drag = gtk.GestureDrag.new();
+        _ = gtk.GestureDrag.signals.drag_begin.connect(drag, *Board, &dividerBegin, b, .{});
+        _ = gtk.GestureDrag.signals.drag_update.connect(drag, *Board, &dividerUpdate, b, .{});
+        _ = gtk.GestureDrag.signals.drag_end.connect(drag, *Board, &dividerEnd, b, .{});
+        _ = gtk.Gesture.signals.cancel.connect(drag, *Board, &dividerCancel, b, .{});
+        b.columns.addController(drag.as(gtk.EventController));
+        const motion = gtk.EventControllerMotion.new();
+        _ = gtk.EventControllerMotion.signals.motion.connect(motion, *Board, &hover, b, .{});
+        _ = gtk.EventControllerMotion.signals.leave.connect(motion, *Board, &hoverLeft, b, .{});
+        b.columns.addController(motion.as(gtk.EventController));
+        _ = gtk.Widget.signals.map.connect(b.columns, *Board, &columnsMapped, b, .{});
+        // The columns take all the height; the buttons that group the cards float over them,
+        // shared with the overview (`group_foot.zig`).
         page.append(columns.as(gtk.Widget));
         b.revealer.setChild(page.as(gtk.Widget));
         return b;
-    }
-
-    /// Moves the heading clear of the window's corner buttons, which lie over the board's
-    /// top left while the sidebar is hidden or narrower than they are.
-    pub fn setInset(b: *Board, px: c_int) void {
-        // The board has its own padding, which already covers part of the way.
-        const want = @max(0, px - 14);
-        if (b.heading.getMarginStart() != want) b.heading.setMarginStart(want);
     }
 
     pub fn widget(b: *Board) *gtk.Widget {
@@ -191,6 +198,7 @@ pub const Board = struct {
         // Hidden, the board lets the pointer through to the panes under it.
         b.widget().setCanTarget(@intFromBool(on));
         b.revealer.setRevealChild(@intFromBool(on));
+        b.app.footChanged();
         // The keyboard comes with it, once its cards are on screen to take it.
         if (on and b.take_idle == 0) b.take_idle = glib.idleAdd(&takeKeyboardLater, b);
     }
@@ -292,19 +300,172 @@ pub const Board = struct {
         }
     }
 
-    /// One of the grouping buttons went on or off; only the one going on says anything.
-    fn groupingToggled(button: *gtk.ToggleButton, b: *Board) callconv(.c) void {
-        if (button.getActive() == 0) return;
-        const i = std.mem.indexOfScalar(*gtk.ToggleButton, &b.group_buttons, button) orelse return;
-        const grouping: settings.Grouping = @fromBackingInt(@intCast(i));
-        if (grouping == settings.current.board_grouping) return;
-        settings.current.board_grouping = grouping;
+    /// Puts the cards in one run per column, or under the name of the session or host each
+    /// is in.
+    pub fn setGrouping(b: *Board, want: settings.Grouping) void {
+        if (want == settings.current.board_grouping) return;
+        settings.current.board_grouping = want;
         settings.save();
         b.refresh();
     }
 
-    fn closeClicked(_: *gtk.Button, b: *Board) callconv(.c) void {
-        b.app.showBoard(false);
+    // The dividers between the columns, dragged as the ones between panes are.
+
+    const gap: f64 = 10;
+    /// No column is dragged narrower than this, or than what it holds needs. A window too
+    /// narrow for four of these has them as narrow as what they hold lets them be.
+    const narrowest: f64 = 150;
+
+    fn splits() [3]*f64 {
+        const s = &settings.current;
+        return .{ &s.board_split_1, &s.board_split_2, &s.board_split_3 };
+    }
+
+    /// Where the middle of a divider's gap is, across the columns.
+    fn dividerX(b: *Board, i: usize) f64 {
+        return b.placed[i][0] + b.placed[i][1] + gap / 2;
+    }
+
+    fn dividerAt(b: *Board, x: f64) ?usize {
+        for (0..3) |i| if (@abs(x - b.dividerX(i)) <= gap / 2 + 3) return i;
+        return null;
+    }
+
+    fn hover(_: *gtk.EventControllerMotion, x: f64, _: f64, b: *Board) callconv(.c) void {
+        if (b.resizing != null) return;
+        const at = b.dividerAt(x);
+        b.columns.setCursorFromName(if (at != null) "col-resize" else null);
+        b.showLine(at);
+    }
+
+    fn hoverLeft(_: *gtk.EventControllerMotion, b: *Board) callconv(.c) void {
+        if (b.resizing == null) b.showLine(null);
+    }
+
+    /// Shows the line on one divider, or fades it out. It keeps its last place while it fades.
+    fn showLine(b: *Board, at: ?usize) void {
+        if (at) |i| {
+            if (b.line_at != i) {
+                b.line_at = i;
+                b.columns.queueAllocate();
+            }
+            b.line.addCssClass("shown");
+        } else b.line.removeCssClass("shown");
+    }
+
+    fn dividerBegin(g: *gtk.GestureDrag, x: f64, _: f64, b: *Board) callconv(.c) void {
+        b.resizing = b.dividerAt(x);
+        const i = b.resizing orelse {
+            _ = g.as(gtk.Gesture).setState(.denied);
+            return;
+        };
+        _ = g.as(gtk.Gesture).setState(.claimed);
+        b.drag_from = b.placed[i][0] + b.placed[i][1];
+    }
+
+    /// Moves the divider being dragged with the pointer. The two columns beside it share the
+    /// change; the others stay as they are.
+    fn dividerUpdate(_: *gtk.GestureDrag, dx: f64, _: f64, b: *Board) callconv(.c) void {
+        const i = b.resizing orelse return;
+        const room = @as(f64, @floatFromInt(b.columns.getWidth())) - 3 * gap;
+        if (room <= 0) return;
+        // Each of the two columns keeps the least it can be.
+        const least = b.leasts(room);
+        const lowest = b.placed[i][0] + least[i];
+        const highest = b.placed[i + 1][0] + b.placed[i + 1][1] - least[i + 1] - gap;
+        if (highest < lowest) return;
+        const edge = std.math.clamp(b.drag_from + dx, lowest, highest);
+        // The column's right edge without the gaps before it, as a part of the room there is.
+        splits()[i].* = (edge - gap * @as(f64, @floatFromInt(i))) / room;
+        b.columns.queueAllocate();
+    }
+
+    fn dividerEnd(_: *gtk.GestureDrag, _: f64, _: f64, b: *Board) callconv(.c) void {
+        b.dividerDone();
+    }
+
+    /// The drag was taken away and no end follows: the columns stay where they were let go.
+    fn dividerCancel(_: *gtk.GestureDrag, _: ?*gdk.EventSequence, b: *Board) callconv(.c) void {
+        b.dividerDone();
+    }
+
+    /// Development: drags a divider `dx` to the side and leaves the line on it, as the pointer
+    /// does while it is held.
+    pub fn simulateDivider(b: *Board, i: usize, dx: f64) void {
+        if (i > 2) return;
+        b.resizing = i;
+        b.drag_from = b.placed[i][0] + b.placed[i][1];
+        dividerUpdate(undefined, dx, 0, b);
+        b.resizing = null;
+        b.showLine(i);
+        settings.save();
+    }
+
+    fn dividerDone(b: *Board) void {
+        if (b.resizing == null) return;
+        b.resizing = null;
+        b.showLine(null);
+        b.columns.setCursorFromName(null);
+        settings.save();
+    }
+
+    /// The least width each column can be given in `room`: what it holds needs, and no less
+    /// than `narrowest` while there is room for four that wide.
+    fn leasts(b: *Board, room: f64) [4]f64 {
+        var out: [4]f64 = undefined;
+        var roomy: f64 = 0;
+        for (&out, b.column_cards) |*o, card| {
+            var minimum: c_int = 0;
+            card.measure(.horizontal, -1, &minimum, null, null, null);
+            o.* = @floatFromInt(minimum);
+            roomy += @max(o.*, narrowest);
+        }
+        if (roomy <= room) for (&out) |*o| {
+            o.* = @max(o.*, narrowest);
+        };
+        return out;
+    }
+
+    /// Puts the columns where the dividers are, each no narrower than it can be, and the line
+    /// on the divider it was last shown for.
+    fn place(b: *Board, width: c_int, height: c_int) void {
+        const room = @as(f64, @floatFromInt(width)) - 3 * gap;
+        var edges: [5]f64 = .{ 0, 0, 0, 0, room };
+        for (splits(), 1..) |s, i| edges[i] = @round(s.* * room);
+        const least = b.leasts(room);
+        var least_after: f64 = least[0] + least[1] + least[2] + least[3];
+        for (0..4) |i| {
+            const need = least[i];
+            least_after -= need;
+            // Wide enough itself, and leaving the columns after it the room they need.
+            if (i < 3) edges[i + 1] = @max(edges[i] + need, @min(edges[i + 1], room - least_after));
+            const x = edges[i] + gap * @as(f64, @floatFromInt(i));
+            b.placed[i] = .{ x, @max(1, edges[i + 1] - edges[i]) };
+            var at: gtk.Allocation = .{ .f_x = @intFromFloat(x), .f_y = 0, .f_width = @intFromFloat(b.placed[i][1]), .f_height = height };
+            b.column_cards[i].sizeAllocate(&at, -1);
+        }
+        const inset: c_int = 10;
+        var at: gtk.Allocation = .{ .f_x = @intFromFloat(@round(b.dividerX(b.line_at) - 1.5)), .f_y = inset, .f_width = 3, .f_height = @max(1, height - 2 * inset) };
+        b.line.sizeAllocate(&at, -1);
+        // What the desktop blurs behind the columns follows them.
+        if (b.shown()) b.app.frost();
+    }
+
+    /// The columns are on screen. When the board is asked for they are not there yet to be
+    /// named, so the desktop is told what to blur behind them now, without waiting for
+    /// something in the window to be laid out or drawn again.
+    fn columnsMapped(_: *gtk.Widget, b: *Board) callconv(.c) void {
+        b.app.frost();
+    }
+
+    /// The columns as parts for the desktop to blur behind, when the window has no background
+    /// and each column lies on the desktop like a pane.
+    pub fn frostParts(b: *Board, target: *gtk.Widget, dx: f64, dy: f64, out: *std.ArrayList(wayland.Part)) void {
+        for (b.column_cards) |card| {
+            var at: graphene.Rect = undefined;
+            if (card.getMapped() == 0 or card.computeBounds(target, &at) == 0) continue;
+            out.append(gpa, .{ .x = at.f_origin.f_x + dx, .y = at.f_origin.f_y + dy, .w = at.f_size.f_width, .h = at.f_size.f_height, .radius = 11 }) catch return;
+        }
     }
 
     fn ticked(data: ?*anyopaque) callconv(.c) c_int {
@@ -577,6 +738,7 @@ pub const Board = struct {
             for (sorted.items) |c| {
                 hasher.update(std.mem.asBytes(&c));
                 hasher.update(Order.groupName(grouping, c));
+                if (grouping == .host) hasher.update(@tagName(settings.iconFor(c.host.server.url)));
             }
             const sig = hasher.final() | 1;
             const list = b.lists[k];
@@ -588,11 +750,15 @@ pub const Board = struct {
                     if (grouping != .none and Order.rank(grouping, c) != last_rank) {
                         last_rank = Order.rank(grouping, c);
                         var zbuf: [97]u8 = undefined;
+                        const heading = gtk.Box.new(.horizontal, 5);
+                        heading.as(gtk.Widget).addCssClass("board-session");
+                        // A host's name comes after its icon, as in the sidebar.
+                        if (grouping == .host) heading.append(icons.image(icons.host(settings.iconFor(c.host.server.url)), 13));
                         const name = gtk.Label.new(zt(&zbuf, Order.groupName(grouping, c)).ptr);
                         name.setXalign(0);
                         name.setEllipsize(.end);
-                        name.as(gtk.Widget).addCssClass("board-session");
-                        list.append(name.as(gtk.Widget));
+                        heading.append(name.as(gtk.Widget));
+                        list.append(heading.as(gtk.Widget));
                     }
                     // A card moving left, as from Done to Idle, is still in the list of the column
                     // it left, which is laid out after this one; GTK won't add it here until it
@@ -648,4 +814,35 @@ fn zt(buf: []u8, text: []const u8) [:0]const u8 {
     @memcpy(buf[0..n], text[0..n]);
     buf[n] = 0;
     return buf[0..n :0];
+}
+
+fn boardOf(widget: *gtk.Widget) ?*Board {
+    return @ptrCast(@alignCast(gobject.Object.getData(widget.as(gobject.Object), "renux-board") orelse return null));
+}
+
+fn measureColumns(widget: *gtk.Widget, orientation: gtk.Orientation, _: c_int, minimum: *c_int, natural: *c_int, min_baseline: *c_int, nat_baseline: *c_int) callconv(.c) void {
+    min_baseline.* = -1;
+    nat_baseline.* = -1;
+    minimum.* = 120;
+    natural.* = 480;
+    const b = boardOf(widget) orelse return;
+    if (orientation != .horizontal) {
+        // As tall as the column that needs most.
+        for (b.column_cards) |card| {
+            var needs: c_int = 0;
+            card.measure(.vertical, -1, &needs, null, null, null);
+            minimum.* = @max(minimum.*, needs);
+        }
+        natural.* = @max(minimum.*, natural.*);
+        return;
+    }
+    // What the columns hold needs, and no more: in a narrow window they are narrow.
+    var least: f64 = 3 * Board.gap;
+    for (b.leasts(0)) |l| least += l;
+    minimum.* = @intFromFloat(least);
+    natural.* = @max(minimum.*, 640);
+}
+
+fn allocateColumns(widget: *gtk.Widget, width: c_int, height: c_int, _: c_int) callconv(.c) void {
+    if (boardOf(widget)) |b| b.place(width, height);
 }

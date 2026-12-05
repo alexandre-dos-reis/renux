@@ -139,7 +139,10 @@ Android client's chosen file-size limits as Rex server limits.
   host can read a local path.
 - Clipboard paste prefers original files (`GdkFileList` or `text/uri-list`), then image data,
   then ordinary text. Use Ctrl+Shift+V or the context menu's Paste. Coding-agent panes also
-  handle Ctrl+V for files/images; plain-text Ctrl+V and shell literal-next remain untouched.
+  handle Ctrl+V for files/images. With text on the clipboard, Ctrl+V in an agent's pane on
+  another computer pastes this computer's clipboard: left to itself the agent would read the
+  clipboard of the computer it runs on. On this computer the agent gets the key, and shell
+  literal-next remains untouched everywhere.
   Several files go together, as one batch; normal text and its multiline safeguards are unchanged.
 - Clipboard images are read with GDK and encoded as PNG on a GIO worker, never blocking
   typing/rendering. Their temporary files are private (0600). Remote uploads remove the local
